@@ -51,6 +51,25 @@ accelerometer scatters about ten times more than a watch's in deep sleep and rea
    exported models' kappa against Samsung. Copy the first two to `src/main/.../insights`, the fixture to
    `src/test/resources`, and run `./gradlew check`: `SleepStageModelTest` holds the Kotlin to the Python.
 
+## Checking a change against PSG
+
+Two scripts score models against the sleep-accel PSG stages, never against Samsung. They read
+the same `SLEEP_EVAL_OUT` and `DREAMT_COMPACT` as `evaluate.py`; DREAMT always trains and is never scored.
+
+    python psg_loso.py   # rules, motion and heart model, leave one subject out, with bootstrap CIs and a Wilcoxon test per night
+    python -u hpo.py     # nested cross-validation of the model's settings
+
+`hpo.py` searches 16 settings (rounds and learning rate, leaves, minimum samples per leaf, L2)
+and a calibration `alpha` (the score plus `alpha * log(class prior)`, which the exported trees
+carry as a baseline shift). The outer loop (5 subject folds) only scores; the inner loop (3
+subject folds on the outer training people) chooses. It prints kappa with a 95% bootstrap CI over
+nights, the median night, and per stage the minutes a night is off, and writes
+`hpo_predictions.csv` and `hpo_chosen.json` to `SLEEP_EVAL_OUT`. About 16 x 5 x 3 fits: an hour
+on 8 cores. To try other settings, edit `GRID` and `ALPHAS` at its top.
+
+The last run (2026-12-07) chose the same settings in every outer fold: 150 rounds, learning rate
+0.07, 7 leaves, at least 100 minutes per leaf, L2 1.0, `alpha` 0.5.
+
 ## Last export
 
 Against Samsung Health's stages on one Galaxy Watch (Cohen's kappa, 4 stages):
