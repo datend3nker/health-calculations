@@ -134,23 +134,34 @@ object MovementRhythm {
     internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double?> {
         val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
         val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 2)
-        val mean = (start until start + length).sumOf { magnitude[it] } / length
-        val w = DoubleArray(length) { magnitude[start + it] - mean }
-        val energy = w.sumOf { it * it }
-        if (energy <= 1e-9 || maxLag < minLag) return 0.0 to null
-        // One lag either side of the range, so a peak at its ends is told from a slope.
-        val r = DoubleArray(maxLag + 2) { lag ->
-            if (lag < minLag - 1) 0.0 else (0 until length - lag).sumOf { w[it] * w[it + lag] } / energy
-        }
+        if (maxLag < minLag) return 0.0 to null
+        // One lag either side of the range, so a peak at its ends is told from a slope: r[i] is lag minLag - 1 + i.
+        val r = correlations(magnitude, start, length, minLag - 1, maxLag + 1) ?: return 0.0 to null
         var best = 0.0
         var bestLag = 0
         for (lag in minLag..maxLag) {
-            if (r[lag] > best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) {
-                best = r[lag]
+            val i = lag - minLag + 1
+            if (r[i] > best && r[i] >= r[i - 1] && r[i] >= r[i + 1]) {
+                best = r[i]
                 bestLag = lag
             }
         }
         return best to bestLag.takeIf { it > 0 }?.let { it.toDouble() / HZ }
+    }
+
+    /**
+     * The normalised autocorrelation of [magnitude] from [start] over [length] readings, about its
+     * mean, at each lag from [minLag] to [maxLag] (index 0 is [minLag]); null for a window without movement.
+     */
+    internal fun correlations(magnitude: DoubleArray, start: Int, length: Int, minLag: Int, maxLag: Int): DoubleArray? {
+        val mean = (start until start + length).sumOf { magnitude[it] } / length
+        val w = DoubleArray(length) { magnitude[start + it] - mean }
+        val energy = w.sumOf { it * it }
+        if (energy <= 1e-9) return null
+        return DoubleArray(maxLag - minLag + 1) { k ->
+            val lag = minLag + k
+            (0 until length - lag).sumOf { w[it] * w[it + lag] } / energy
+        }
     }
 
     /** The tilt of the one-second running mean to the z axis, its standard deviation in degrees. */
