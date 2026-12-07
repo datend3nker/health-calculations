@@ -21,6 +21,8 @@ object WearSleepEstimator {
         val scorer: SleepWakeScorer.Config = SleepWakeScorer.Config(),
         /** LIDS joins the staging: the Wear OS count is about a fifth of Garmin's, hence the scale. */
         val stages: SleepEstimatorConfig = SleepEstimatorConfig(lidsWeight = 0.3f, lidsActivityScale = 0.2f),
+        /** The stages from [SleepStageModel]'s trees rather than the rules, where the night has a pulse for them. */
+        val stageModel: Boolean = true,
     )
 
     /**
@@ -62,7 +64,8 @@ object WearSleepEstimator {
             val bpm = grid.heartRate[index]
             SleepMinute(grid.timeAt(index), kind, grid.movement[index], if (bpm.isNaN()) null else bpm)
         }
-        val session = SleepStageEstimator.estimateWindow(minutes, labels, window.onset, window.end, config.stages) ?: return null
+        val ruled = SleepStageEstimator.estimateWindow(minutes, labels, window.onset, window.end, config.stages) ?: return null
+        val session = if (config.stageModel) restaged(grid, ruled) ?: ruled else ruled
         return Night(
             session,
             window,
@@ -71,6 +74,33 @@ object WearSleepEstimator {
             wear.wornMinutes,
             wear.notWornMinutes,
             wear.reasonCounts,
+        )
+    }
+
+    /** [session] with [SleepStageModel]'s stages for its worn minutes; null when the trees cannot stage it. */
+    private fun restaged(grid: WearMinuteGrid, session: EstimatedSleepSession): EstimatedSleepSession? {
+        val onset = grid.indexOf(session.onset) ?: return null
+        val end = grid.indexOf(session.end) ?: grid.size
+        if (end <= onset) return null
+        val known = BooleanArray(end - onset) { offset ->
+            val at = grid.timeAt(onset + offset)
+            session.stages.firstOrNull { !at.isBefore(it.start) && at.isBefore(it.end) }?.stage
+                .let { it != null && it != EstimatedStage.UNKNOWN }
+        }
+        val stages = SleepStageModel.stages(grid, onset, end, known) ?: return null
+        val spans = mutableListOf<EstimatedStageSpan>()
+        var runStart = 0
+        for (index in 1..stages.size) {
+            if (index == stages.size || stages[index] != stages[runStart]) {
+                spans += EstimatedStageSpan(grid.timeAt(onset + runStart), grid.timeAt(onset + index), stages[runStart])
+                runStart = index
+            }
+        }
+        return session.copy(
+            stages = spans,
+            sleepMinutes = stages.count { it == EstimatedStage.LIGHT || it == EstimatedStage.DEEP || it == EstimatedStage.REM },
+            awakeMinutes = stages.count { it == EstimatedStage.AWAKE },
+            unknownMinutes = stages.count { it == EstimatedStage.UNKNOWN },
         )
     }
 }
