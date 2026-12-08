@@ -56,12 +56,24 @@ class WearStateDetectorTest {
     }
 
     @Test
-    fun `a still hour without any pulse is not worn even when the grant is missing`() {
+    fun `hours of stillness without any pulse are not worn even when the grant is missing`() {
         val rows = minutes(start, 180) { _, time -> table(time, heartRateRecording = false) }
 
         val states = detect(rows)
 
         assertEquals(180, states.reasonCounts[NotWornReason.STILL_NO_PULSE])
+    }
+
+    @Test
+    fun `a sleeper without a pulse who turns every ninety minutes stays worn`() {
+        // No grant, as on a watch saving power: deep-sleep stillness alone must not make a table.
+        // A turn spreads about 0.3 g per axis on a Galaxy Watch7.
+        val rows = minutes(start, 480) { index, time ->
+            if (index % 90 < 2) worn(time, 4f, 0f, flags = 0, sdG = 0.3f).copy(heartRate = null, heartRateSamples = 0)
+            else table(time, heartRateRecording = false)
+        }
+
+        assertEquals(0, detect(rows).notWornMinutes)
     }
 
     @Test
