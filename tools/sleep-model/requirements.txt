@@ -1,0 +1,8 @@
+# Python 3.14; the versions the model in SleepWakeModelTrees.kt was trained with
+lightgbm==4.7.0
+numpy==2.5.5
+pandas==3.1.2
+pyarrow==26.0.1
+scipy==1.18.1
+matplotlib==3.11.2
+# only for seqnet.py (the sequence-network experiment): pip install torch --index-url https://download.pytorch.org/whl/cu128
