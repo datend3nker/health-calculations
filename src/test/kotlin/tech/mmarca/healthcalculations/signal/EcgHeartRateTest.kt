@@ -15,15 +15,15 @@ class EcgHeartRateTest {
      * A trace at 500 Hz: a narrow R wave and a broad T wave per beat, on a
      * wandering baseline with mains hum and noise.
      */
-    private fun ecg(seconds: Int, beatMillis: Double, hum: Double = 0.05, noise: Double = 0.02): FloatArray =
-        ecgAt(seconds, DoubleArray((seconds * 1000 / beatMillis).toInt() + 2) { 100 + it * beatMillis }, pWave = false, hum, noise)
+    private fun ecg(seconds: Int, beatMillis: Double, hum: Double = 0.05, noise: Double = 0.02, mainsHz: Double = 50.0): FloatArray =
+        ecgAt(seconds, DoubleArray((seconds * 1000 / beatMillis).toInt() + 2) { 100 + it * beatMillis }, pWave = false, hum, noise, mainsHz)
 
     /** The same with the R waves at [rTimes]; a P wave 160 ms before each when [pWave]. */
-    private fun ecgAt(seconds: Int, rTimes: DoubleArray, pWave: Boolean, hum: Double = 0.05, noise: Double = 0.02): FloatArray {
+    private fun ecgAt(seconds: Int, rTimes: DoubleArray, pWave: Boolean, hum: Double = 0.05, noise: Double = 0.02, mainsHz: Double = 50.0): FloatArray {
         val random = Random(3)
         return FloatArray(seconds * 500) { k ->
             val t = k * 2.0
-            var v = 0.3 * sin(2 * PI * t / 4000) + hum * sin(2 * PI * 50 * t / 1000) + noise * random.nextGaussian()
+            var v = 0.3 * sin(2 * PI * t / 4000) + hum * sin(2 * PI * mainsHz * t / 1000) + noise * random.nextGaussian()
             for (r in rTimes) {
                 if (r < t - 600 || r > t + 400) continue
                 v += 1.2 * exp(-sq((t - r) / 8.0))
@@ -42,6 +42,15 @@ class EcgHeartRateTest {
     fun `a steady trace gives its rate`() {
         for (bpm in listOf(45, 60, 75, 110, 160)) {
             val result = EcgHeartRate.of(ecg(seconds = 30, beatMillis = 60_000.0 / bpm))
+            assertNotNull("at $bpm", result)
+            assertEquals(bpm.toDouble(), result!!.bpm.toDouble(), 1.0)
+        }
+    }
+
+    @Test
+    fun `strong 60 Hz hum, as in a country with 60 Hz mains, still gives the rate`() {
+        for (bpm in listOf(60, 90)) {
+            val result = EcgHeartRate.of(ecg(seconds = 30, beatMillis = 60_000.0 / bpm, hum = 0.3, mainsHz = 60.0))
             assertNotNull("at $bpm", result)
             assertEquals(bpm.toDouble(), result!!.bpm.toDouble(), 1.0)
         }

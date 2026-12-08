@@ -72,7 +72,7 @@ object EcgHeartRate {
 
     /** The sample of each R wave's tip, or null without beats. */
     private fun beats(millivolts: FloatArray, sampleRateHz: Int): IntArray? {
-        val lag = sampleRateHz / 50
+        val lag = mainsLag(millivolts, sampleRateHz)
         val window = sampleRateHz * 150 / 1000
         val refractory = sampleRateHz * 250 / 1000
         if (millivolts.size < sampleRateHz * MIN_SECONDS) return null
@@ -110,6 +110,24 @@ object EcgHeartRate {
         return if (beats.size < 2) null else beats.toIntArray()
     }
 
+    /**
+     * The difference over a lag of one 50 Hz period cancels 50 Hz hum and amplifies 60 Hz hum by
+     * 1.2; a lag of one 62.5 Hz period (8 samples at 500 Hz) leaves a quarter of 60 Hz hum. The
+     * trace picks the lag whose differences are smaller: with hum, that is the one that cancels it.
+     */
+    private fun mainsLag(millivolts: FloatArray, sampleRateHz: Int): Int {
+        val lag50 = sampleRateHz / 50
+        val lag60 = Math.round(sampleRateHz / 62.5).toInt().coerceAtLeast(1)
+        fun total(lag: Int): Double {
+            var sum = 0.0
+            for (i in lag until millivolts.size) {
+                val slope = (millivolts[i] - millivolts[i - lag]).toDouble()
+                sum += slope * slope
+            }
+            return sum
+        }
+        return if (lag60 != lag50 && total(lag60) < total(lag50)) lag60 else lag50
+    }
     /** The energy peaks where its window has just passed the R wave; the wave's tip is the sample furthest from that stretch's mean. */
     private fun tipBefore(millivolts: FloatArray, energyPeak: Int, span: Int): Int {
         val from = (energyPeak - span).coerceAtLeast(0)
