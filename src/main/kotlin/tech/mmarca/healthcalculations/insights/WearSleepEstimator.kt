@@ -12,8 +12,10 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * can never be sleep), the night's window, sleep or wake per minute
  * ([SleepWakeModel], a model trained on polysomnography that keeps working
  * when the pulse or the movement is missing), then the stages ([SleepStageModel]'s
- * trees where the night has a pulse for them, else the rules). A night the
- * window detectors find nothing in is still estimated from the model's sleep.
+ * trees when the night's accelerometer mostly delivered, else the rules: the
+ * trees were trained on clean nights and read power save's holes as wake). A
+ * night the window detectors find nothing in is still estimated from the
+ * model's sleep.
  * Pure and deterministic: the same rows always give the same night.
  */
 object WearSleepEstimator {
@@ -71,7 +73,12 @@ object WearSleepEstimator {
         val from = detected?.onset ?: 0
         val to = detected?.end ?: grid.size
         val ruled = SleepStageEstimator.estimateWindow(minutes, labels, from, to, config.stages) ?: return null
-        val session = if (config.stageModel) restaged(grid, ruled) ?: ruled else ruled
+        // The stage trees read a clean night's signals; a night whose accelerometer misses half its
+        // minutes (power saving) they stage the holes as wake and cost the night (rule stages measured
+        // better there), so the rules stage those nights.
+        val session =
+            if (config.stageModel && accelerometerCoverage(grid) >= 0.6f) restaged(grid, ruled) ?: ruled
+            else ruled
         val window = detected ?: SptWindowDetector.SptWindow(
             grid.indexOf(ruled.onset) ?: from,
             grid.indexOf(ruled.end.minusSeconds(1))?.plus(1) ?: to,
@@ -89,6 +96,22 @@ object WearSleepEstimator {
     }
 
     /** [session] with [SleepStageModel]'s stages for its worn minutes; null when the trees cannot stage it. */
+    /**
+     * The share of the grid's worn minutes whose accelerometer delivered. Power saving leaves about
+     * half the minutes without samples and a clean night has them all, so a threshold of 0.6 sits
+     * between (app heuristic, the same measure the dropped sparse regime was routed by).
+     */
+    private fun accelerometerCoverage(grid: WearMinuteGrid): Float {
+        var worn = 0
+        var withSamples = 0
+        for (index in 0 until grid.size) {
+            if (!grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody) continue
+            worn++
+            if (grid.sampleCount[index] > 0) withSamples++
+        }
+        return if (worn == 0) 1f else withSamples.toFloat() / worn
+    }
+
     private fun restaged(grid: WearMinuteGrid, session: EstimatedSleepSession): EstimatedSleepSession? {
         val onset = grid.indexOf(session.onset) ?: return null
         val end = grid.indexOf(session.end) ?: grid.size

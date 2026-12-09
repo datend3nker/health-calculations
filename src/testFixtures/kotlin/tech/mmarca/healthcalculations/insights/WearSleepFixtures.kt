@@ -11,7 +11,7 @@ object WearSleepFixtures {
 
     val zone: ZoneOffset = ZoneOffset.ofHours(2)
 
-    /** A worn minute with a pulse. */
+    /** A worn minute with a pulse. [sampleCount] 0 is a minute whose accelerometer delivered nothing. */
     fun worn(
         time: Instant,
         movement: Float,
@@ -20,7 +20,8 @@ object WearSleepFixtures {
         kind: SleepMinuteKind = SleepMinuteKind.RAW,
         sdG: Float = 0.02f,
         zAngleDelta: Float = if (movement > 0f) 6f else 0.4f,
-    ): WearSleepMinute = row(time, kind, flags, movement, heartRate, sdG, zAngleDelta)
+        sampleCount: Int = 300,
+    ): WearSleepMinute = row(time, kind, flags, movement, heartRate, sdG, zAngleDelta, sampleCount)
 
     /** A still watch with no pulse: on a table. [heartRateRecording] false means the grant is missing. */
     fun table(time: Instant, heartRateRecording: Boolean = true, charging: Boolean = false, offBody: Boolean = false): WearSleepMinute {
@@ -41,12 +42,13 @@ object WearSleepFixtures {
         heartRate: Float?,
         sdG: Float,
         zAngleDelta: Float,
+        sampleCount: Int = 300,
     ) = WearSleepMinute(
         time = time,
         zoneOffset = zone,
         kind = kind,
         flags = WearMinuteFlags(flags),
-        sampleCount = 300,
+        sampleCount = sampleCount,
         movement = movement,
         heartRate = heartRate,
         heartRateSd = if (heartRate == null) null else 1.5f,
@@ -77,6 +79,24 @@ object WearSleepFixtures {
                 index < 30 -> worn(time, movement = 8f + (index * 5) % 8, heartRate = 64f)
                 index < 30 + sleepMinutes -> worn(time, movement = 0f, heartRate = nightHeartRate(index - 30))
                 else -> worn(time, movement = 8f + (index * 5) % 8, heartRate = 64f)
+            }
+        }
+
+    /** [wornNight] as a watch whose accelerometer never delivered: the pulse is the only signal. */
+    fun pulseOnlyNight(start: Instant, sleepMinutes: Int = 450): List<WearSleepMinute> =
+        wornNight(start, sleepMinutes).map {
+            it.copy(sampleCount = 0, movement = 0f, zAngleDelta = 0f, zAngleMin = 0f, zAngleMax = 0f,
+                    sdG = floatArrayOf(0f, 0f, 0f), meanG = floatArrayOf(0f, 0f, 0f))
+        }
+
+    /** [wornNight] in power save: the accelerometer missing in stretches over about half the night. */
+    fun powerSaveNight(start: Instant, sleepMinutes: Int = 450): List<WearSleepMinute> =
+        wornNight(start, sleepMinutes).mapIndexed { index, row ->
+            if ((index / 7) % 2 == 1) {
+                row.copy(sampleCount = 0, movement = 0f, zAngleDelta = 0f, zAngleMin = 0f, zAngleMax = 0f,
+                         sdG = floatArrayOf(0f, 0f, 0f), meanG = floatArrayOf(0f, 0f, 0f))
+            } else {
+                row
             }
         }
 }

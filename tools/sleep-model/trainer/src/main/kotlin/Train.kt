@@ -7,12 +7,15 @@ import kotlin.math.abs
 import kotlin.random.Random
 import tech.mmarca.healthcalculations.insights.EstimatedStage
 import tech.mmarca.healthcalculations.insights.SleepEstimatorConfig
+import tech.mmarca.healthcalculations.insights.SleepStageEstimator
 import tech.mmarca.healthcalculations.insights.SleepWakeFeatures
 import tech.mmarca.healthcalculations.insights.SleepWakeModel
+import tech.mmarca.healthcalculations.insights.SleepWakeScorer
 import tech.mmarca.healthcalculations.insights.WearStateDetector
 import tech.mmarca.healthcalculations.insights.SptWindowDetector
 import tech.mmarca.healthcalculations.insights.WearSleepEstimator
 import tech.mmarca.healthcalculations.insights.WearMinuteGrid
+import tech.mmarca.healthcalculations.model.SleepMinute
 import tech.mmarca.healthcalculations.model.SleepMinuteKind
 import tech.mmarca.healthcalculations.model.WearMinuteFlags
 import tech.mmarca.healthcalculations.model.WearSleepMinute
@@ -164,9 +167,13 @@ fun dump(c: WearSleepEstimator.Config) = STAGE_PARAMS.joinToString("\n") { p -> 
 
 fun export(subjects: List<Subject>, out: File) {
     out.mkdirs()
+    val noWindow = System.getenv("EST_NOWIN") != null
     for (s in subjects) {
         val grid = WearMinuteGrid.of(s.rows)
-        val night = runCatching { WearSleepEstimator.estimate(s.rows, WearSleepEstimator.Config(stageModel = System.getenv("STAGE_MODEL") != "0")) }.getOrNull()
+        val night = runCatching {
+            if (noWindow) estimateNoWindow(s.rows, WearSleepEstimator.Config(stageModel = false))
+            else WearSleepEstimator.estimate(s.rows, WearSleepEstimator.Config(stageModel = System.getenv("STAGE_MODEL") != "0"))
+        }.getOrNull()
         val pred = HashMap<Long, Int>()
         night?.session?.stages?.forEach { span ->
             val c = when (span.stage) { EstimatedStage.AWAKE -> 0; EstimatedStage.LIGHT -> 1; EstimatedStage.DEEP -> 2; EstimatedStage.REM -> 3; EstimatedStage.UNKNOWN -> 1 }
@@ -177,6 +184,98 @@ fun export(subjects: List<Subject>, out: File) {
         val end = if (night != null && grid != null) grid.timeAt(night.window.end).toEpochMilli() else -1L
         File(out, s.id + ".kt").printWriter().use { w ->
             w.println("WIN $on $end")
+            for (r in s.rows) { val m = r.time.toEpochMilli() / 60000 * 60000; w.println("$m ${pred[m] ?: 0}") }
+        }
+    }
+}
+
+/**
+ * The model's own labels per minute, no session or stage rules: where the production export loses
+ * against them, the window or the session logic is at fault, not the trees.
+ */
+fun exportLabels(subjects: List<Subject>, out: File) {
+    out.mkdirs()
+    for (s in subjects) {
+        val grid = WearMinuteGrid.of(s.rows) ?: continue
+        val wear = WearStateDetector.detect(grid, WearStateDetector.Config())
+        val window = SptWindowDetector.detect(grid, wear, SptWindowDetector.Config())
+        val labels = SleepWakeModel.labels(grid, wear, window)
+        File(out, s.id + ".kt").printWriter().use { w ->
+            w.println("WIN -1 -1")
+            for ((i, r) in s.rows.withIndex()) {
+                val m = r.time.toEpochMilli() / 60000 * 60000
+                w.println("$m ${if (labels[i] == 'W') 0 else 1}")
+            }
+        }
+    }
+}
+
+/**
+ * The production estimate with the detected window ignored: the model's own sleep block marks the
+ * night, as the no-window path does. For the diagnosis of how much the window costs in power save,
+ * where the angle behind it is sparse. The stage trees stay out; sleep or wake is the question.
+ */
+fun estimateNoWindow(rows: List<WearSleepMinute>, cfg: WearSleepEstimator.Config): WearSleepEstimator.Night? {
+    val grid = WearMinuteGrid.of(rows) ?: return null
+    val wear = WearStateDetector.detect(grid, cfg.wear)
+    if (wear.wornMinutes < cfg.window.minWornMinutes) return null
+    val labels = SleepWakeModel.labels(grid, wear, null)
+    val minutes = List(grid.size) { index ->
+        val kind = when {
+            !wear.isWorn(index) -> SleepMinuteKind.UNMEASURABLE
+            grid.kinds[index] == SleepMinuteKind.AWAKE -> SleepMinuteKind.AWAKE
+            else -> SleepMinuteKind.RAW
+        }
+        val bpm = grid.heartRate[index]
+        SleepMinute(grid.timeAt(index), kind, grid.movement[index], if (bpm.isNaN()) null else bpm)
+    }
+    val ruled = SleepStageEstimator.estimateWindow(minutes, labels, 0, grid.size, cfg.stages) ?: return null
+    val window = SptWindowDetector.SptWindow(
+        grid.indexOf(ruled.onset) ?: 0,
+        grid.indexOf(ruled.end.minusSeconds(1))?.plus(1) ?: grid.size,
+        SptWindowDetector.Source.SLEEP_WAKE,
+    )
+    return WearSleepEstimator.Night(ruled, window, grid.timeAt(window.onset), grid.timeAt(window.end),
+        wear.wornMinutes, wear.notWornMinutes, wear.reasonCounts)
+}
+
+/**
+ * The old rule-based pipeline: [SleepWakeScorer] (Cole-Kripke with the volatility and the pulse)
+ * for sleep or wake, the rule stages, no trees — what the estimator did before the trained model
+ * took over. Same export format as [export], for the old-vs-new comparison in the README.
+ */
+fun exportOld(subjects: List<Subject>, out: File) {
+    out.mkdirs()
+    for (s in subjects) {
+        val grid = WearMinuteGrid.of(s.rows)
+        val night = runCatching {
+            val g = WearMinuteGrid.of(s.rows) ?: return@runCatching null
+            val cfg = WearSleepEstimator.Config(stageModel = false)
+            val wear = WearStateDetector.detect(g, cfg.wear)
+            if (wear.wornMinutes < cfg.window.minWornMinutes) return@runCatching null
+            val detected = SptWindowDetector.detect(g, wear, cfg.window)
+            val labels = SleepWakeScorer.score(g, wear)
+            val minutes = List(g.size) { index ->
+                val kind = when {
+                    !wear.isWorn(index) -> SleepMinuteKind.UNMEASURABLE
+                    g.kinds[index] == SleepMinuteKind.AWAKE -> SleepMinuteKind.AWAKE
+                    else -> SleepMinuteKind.RAW
+                }
+                val bpm = g.heartRate[index]
+                SleepMinute(g.timeAt(index), kind, g.movement[index], if (bpm.isNaN()) null else bpm)
+            }
+            val from = detected?.onset ?: 0
+            val to = detected?.end ?: g.size
+            SleepStageEstimator.estimateWindow(minutes, labels, from, to, cfg.stages)
+        }.getOrNull()
+        val pred = HashMap<Long, Int>()
+        night?.stages?.forEach { span ->
+            val c = when (span.stage) { EstimatedStage.AWAKE -> 0; else -> 1 }
+            var m = span.start.toEpochMilli() / 60000 * 60000
+            while (m < span.end.toEpochMilli()) { pred[m] = c; m += 60000 }
+        }
+        File(out, s.id + ".kt").printWriter().use { w ->
+            w.println("WIN -1 -1")
             for (r in s.rows) { val m = r.time.toEpochMilli() / 60000 * 60000; w.println("$m ${pred[m] ?: 0}") }
         }
     }
@@ -207,6 +306,8 @@ fun features(subjects: List<Subject>, out: File) {
 fun main(args: Array<String>) {
     val subjects = load(File(args[0]))
     if (args.getOrNull(1) == "export") { export(subjects, File(args[2])); pool.shutdown(); return }
+    if (args.getOrNull(1) == "export-old") { exportOld(subjects, File(args[2])); pool.shutdown(); return }
+    if (args.getOrNull(1) == "export-labels") { exportLabels(subjects, File(args[2])); pool.shutdown(); return }
     if (args.getOrNull(1) == "diag") {
         // why a night has or has no session: the wear verdicts, the window and the estimate
         for (s in subjects.take(args.getOrNull(2)?.toInt() ?: 10)) {

@@ -15,8 +15,9 @@ import kotlin.math.sqrt
  * off the body) has no signal at all, a minute without accelerometer
  * samples has no movement, a heart rate gap longer than [HeartRateBridge]
  * minutes has no pulse. A missing signal is never read as a still or calm
- * one, so the same model serves a watch without the heart rate grant, one
- * in power saving that drops minutes, and one with every sensor.
+ * one, so the same features serve a watch without the heart rate grant, one
+ * in power saving that drops minutes, and one with every sensor;
+ * [SleepWakeModel] picks the forest for what the night has.
  *
  * The night's heart rate is taken relative to itself (its 10th percentile,
  * scaled by its interquartile range), so a watch's offset and a wearer's

@@ -16,4 +16,4 @@ job() {
   echo "${d}__$tag $(ls kt${d#sm}__$tag | wc -l)"
 }
 export -f job
-for d in sm sm_walch sm_nc sm_watch; do for t in "${!SC[@]}"; do echo "$d $t ${SC[$t]}"; done; done | xargs -P 8 -n 3 bash -c 'job "$@"' _
+for d in sm sm_walch sm_nc sm_watch sm_bidsleep; do for t in "${!SC[@]}"; do echo "$d $t ${SC[$t]}"; done; done | xargs -P 8 -n 3 bash -c 'job "$@"' _

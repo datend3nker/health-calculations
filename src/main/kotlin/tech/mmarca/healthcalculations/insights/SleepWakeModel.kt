@@ -7,15 +7,28 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
 /**
  * Sleep or wake per minute of a Wear OS night: gradient-boosted trees over
  * [SleepWakeFeatures], trained on polysomnography nights of several devices
- * (DREAMT's Empatica E4, the Apple Watch of Walch 2019, the GENEActiv of the
- * Newcastle 2015 set) and on copies of them with the heart rate, the
- * accelerometer or both thinned the way a Wear OS watch thins them in power
- * saving or without a grant. It replaced [SleepWakeScorer] in
- * [WearSleepEstimator]: with every sensor it agrees a little better with
- * the sleep lab, and it keeps working when the pulse has gaps or the
+ * (DREAMT's Empatica E4, the Apple Watch of Walch 2019 and BIDSleep, the
+ * GENEActiv of the Newcastle 2015 set) and on copies of them with the heart
+ * rate, the accelerometer or both thinned the way a Wear OS watch thins them
+ * in power saving or without a grant. It replaced [SleepWakeScorer] in
+ * [WearSleepEstimator]: with every sensor it agrees a little better with the
+ * sleep lab, and it keeps working when the pulse has gaps or the
  * accelerometer drops minutes (power saving), where the Cole-Kripke scorer
  * loses the night. A night with no pulse at all is still lost, but to
  * [WearStateDetector]: a still wrist without a pulse reads as a table.
+ *
+ * There is a forest per signal regime, chosen by what the night has: the
+ * full one when the night has any accelerometer, and a pulse-only one when
+ * it has none at all (a sensor that never delivered, not the holes of power
+ * saving — a dedicated sparse forest for those was measured, trained on
+ * degraded power-save copies, and did not beat the full forest's routing,
+ * so it does not exist). Trained on the same features
+ * with the movement columns missing, the pulse-only forest reads a
+ * pulse-only night better than the full forest does; a movement-only
+ * forest was measured and did not beat the full one's missing-pulse
+ * routing, so it does not exist.
+ * [SleepWakeFeatures] computes the same rows for every regime; the absent
+ * signal's columns are NaN.
  *
  * The watch's own evidence wins over the trees: a minute that was not worn
  * (absent, charging, off the body, or not worn by [WearStateDetector]) is a
@@ -29,21 +42,34 @@ object SleepWakeModel {
     /** A minute is wake when the trees give wake at least this probability. */
     const val WakeProbability = 0.5f
 
+    /** Which forest reads the night, by what its signals are. */
+    enum class Regime { Full, PulseOnly }
+
     /** The watch's own evidence of wake: the screen in use, or the watch off the wrist or charging. */
     fun forcedAwake(grid: WearMinuteGrid, index: Int): Boolean =
         !grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody ||
             grid.kinds[index] == SleepMinuteKind.AWAKE
 
-    /** The probability of wake for each feature row ([SleepWakeFeatures.of]). */
-    fun wakeProbabilities(features: Array<FloatArray>): FloatArray =
-        FloatArray(features.size) { sigmoid(Forest.raw(features[it])) }
+    /** The regime for [grid]: whether its worn minutes carry accelerometer samples at all. */
+    fun regime(grid: WearMinuteGrid): Regime {
+        for (index in 0 until grid.size) {
+            if (grid.present[index] && !grid.flags[index].isCharging && !grid.flags[index].isOffBody &&
+                grid.sampleCount[index] > 0
+            ) return Regime.Full
+        }
+        return Regime.PulseOnly
+    }
+
+    /** The probability of wake for each feature row ([SleepWakeFeatures.of]), read by [regime]'s forest. */
+    fun wakeProbabilities(features: Array<FloatArray>, regime: Regime = Regime.Full): FloatArray =
+        FloatArray(features.size) { sigmoid(forest(regime).raw(features[it])) }
 
     /**
      * Sleep, wake or gap per grid minute, as [SleepWakeScorer.score] gives
      * them. [window] feeds the features that place a minute in the night.
      */
     fun labels(grid: WearMinuteGrid, wear: WearStates, window: SptWindowDetector.SptWindow?): CharArray {
-        val wake = wakeProbabilities(SleepWakeFeatures.of(grid, window))
+        val wake = wakeProbabilities(SleepWakeFeatures.of(grid, window), regime(grid))
         return CharArray(grid.size) { index ->
             when {
                 !wear.isWorn(index) || !grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody ->
@@ -55,6 +81,16 @@ object SleepWakeModel {
     }
 
     private fun sigmoid(x: Double): Float = (1.0 / (1.0 + exp(-x))).toFloat()
+
+    private fun forest(regime: Regime) = when (regime) {
+        Regime.Full -> forest
+        Regime.PulseOnly -> pulseOnlyForest
+    }
+
+    private val forest = Forest(SleepWakeModelTrees.Trees)
+
+    /** The pulse-only forest, [forest]'s twin over the same features with the movement columns NaN. */
+    private val pulseOnlyForest = Forest(SleepWakeModelTrees.TreesPulseOnly)
 
     /** One LightGBM tree: internal nodes, then leaves; a child below zero is the leaf `-child - 1`. */
     internal class Tree(
@@ -94,9 +130,9 @@ object SleepWakeModel {
         }
     }
 
-    /** The trees, parsed once from [SleepWakeModelTrees]. */
-    internal object Forest {
-        private val trees: List<Tree> = parse(SleepWakeModelTrees.Trees.joinToString(""))
+    /** One LightGBM forest: the trees, parsed once from a generated array ([SleepWakeModelTrees]). */
+    private class Forest(treesText: Array<String>) {
+        private val trees: List<Tree> = parse(treesText.joinToString(""))
 
         fun raw(row: FloatArray): Double {
             require(row.size == SleepWakeFeatures.names.size) { "a row has ${row.size} features, the model ${SleepWakeFeatures.names.size}" }
