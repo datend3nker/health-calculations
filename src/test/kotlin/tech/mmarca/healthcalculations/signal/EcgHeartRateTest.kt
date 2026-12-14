@@ -97,6 +97,16 @@ class EcgHeartRateTest {
     }
 
     @Test
+    fun `beats too broken up to compare neighbours give no irregularity, and an unclear rhythm`() {
+        // Pairs of beats 800 ms apart, 2.2 s between pairs: no two plausible distances stand side by side.
+        val pairs = DoubleArray(20) { 100 + (it / 2) * 3000.0 + (it % 2) * 800.0 }
+        val result = EcgHeartRate.of(ecgAt(30, pairs, pWave = false))!!
+        assertEquals(75, result.bpm)
+        assertNull(result.irregularity)
+        assertEquals(EcgHeartRate.Rhythm.UNCLEAR, result.rhythm)
+    }
+
+    @Test
     fun `a fast even rhythm is regular, with no word on its P wave`() {
         val result = EcgHeartRate.of(ecgAt(30, steady(30, 60_000.0 / 150), pWave = true))!!
         assertEquals(EcgHeartRate.Rhythm.REGULAR, result.rhythm)

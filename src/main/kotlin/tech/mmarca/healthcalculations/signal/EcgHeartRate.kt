@@ -1,6 +1,7 @@
 package tech.mmarca.healthcalculations.signal
 
 import kotlin.math.abs
+import tech.mmarca.healthcalculations.stats.medianOrNull
 
 /**
  * What one ECG recording shows: where the steep, tall R waves are, the
@@ -41,27 +42,30 @@ object EcgHeartRate {
         UNCLEAR,
     }
 
-    /** [irregularity] is the median jump between neighbouring beat distances, as a share of the median distance. */
-    class Result(val bpm: Int, val beatCount: Int, val rhythm: Rhythm, val irregularity: Double, val pWave: Boolean)
+    /**
+     * [irregularity] is the median jump between neighbouring beat distances, as a share of the median
+     * distance; null with fewer than six neighbouring pairs of plausible distances, and the rhythm is
+     * then [Rhythm.UNCLEAR].
+     */
+    data class Result(val bpm: Int, val beatCount: Int, val rhythm: Rhythm, val irregularity: Double?, val pWave: Boolean)
 
     /** Null when the trace is too short or shows fewer than [MIN_BEATS] plausible beats. */
     fun of(millivolts: FloatArray, sampleRateHz: Int = SAMPLE_RATE_HZ): Result? {
         val beats = beats(millivolts, sampleRateHz) ?: return null
         val all = DoubleArray(beats.size - 1) { (beats[it + 1] - beats[it]) * 1000.0 / sampleRateHz }
-        val plausible = all.filter { it in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS }.sorted()
+        val plausible = all.filter { it in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS }
         if (plausible.size + 1 < MIN_BEATS) return null
-        val median = plausible[plausible.size / 2]
+        val median = plausible.medianOrNull() ?: return null
         val bpm = Math.round(60_000.0 / median).toInt()
 
         val jumps = (1 until all.size)
             .filter { all[it] in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS && all[it - 1] in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS }
             .map { abs(all[it] - all[it - 1]) }
-            .sorted()
-        val irregularity = if (jumps.size < MIN_JUMPS) Double.NaN else jumps[jumps.size / 2] / median
-        val even = irregularity <= EVEN_BELOW
+        val irregularity = if (jumps.size < MIN_JUMPS) null else jumps.medianOrNull()?.let { it / median }
+        val even = irregularity != null && irregularity <= EVEN_BELOW
         val pWave = even && bpm <= MAX_BPM_FOR_P_WAVE && hasPWave(millivolts, beats, sampleRateHz)
         val rhythm = when {
-            irregularity.isNaN() -> Rhythm.UNCLEAR
+            irregularity == null -> Rhythm.UNCLEAR
             irregularity >= IRREGULAR_FROM -> Rhythm.IRREGULAR
             !even -> Rhythm.UNCLEAR
             pWave -> Rhythm.SINUS_LIKE
@@ -128,6 +132,7 @@ object EcgHeartRate {
         }
         return if (lag60 != lag50 && total(lag60) < total(lag50)) lag60 else lag50
     }
+
     /** The energy peaks where its window has just passed the R wave; the wave's tip is the sample furthest from that stretch's mean. */
     private fun tipBefore(millivolts: FloatArray, energyPeak: Int, span: Int): Int {
         val from = (energyPeak - span).coerceAtLeast(0)

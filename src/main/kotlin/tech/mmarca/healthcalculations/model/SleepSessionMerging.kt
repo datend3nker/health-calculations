@@ -7,6 +7,8 @@ import java.util.Base64
 private const val MERGED_SLEEP_SESSION_ID_PREFIX = "merged:"
 private const val MERGED_SLEEP_SESSION_ID_SEPARATOR = "."
 private const val DUPLICATE_SLEEP_OVERLAP_RATIO = 0.85
+// App heuristic: a duplicate spanning under three quarters of the other is a partial night.
+private const val PARTIAL_NIGHT_SPAN_RATIO = 0.75
 // Short quiet wake/no-data gaps keep one night together.
 private val DEFAULT_SLEEP_SESSION_MERGE_GAP: Duration = Duration.ofMinutes(60)
 
@@ -141,11 +143,27 @@ private fun SleepData.isDuplicateSleepSession(other: SleepData): Boolean {
     return overlapMs / shorterDuration.toDouble() >= DUPLICATE_SLEEP_OVERLAP_RATIO
 }
 
-private fun richerSleepSession(first: SleepData, second: SleepData): SleepData =
-    compareBy<SleepData> { it.sleepRichnessScore() }
+/**
+ * The one of two apps' sessions for a night that stands for it. A session spanning under
+ * [PARTIAL_NIGHT_SPAN_RATIO] of the other's time in bed is part of the night, such as an
+ * estimate written before the night was over, and gives way however many stages it holds.
+ * Between sessions that each cover the night, the richer one wins: a hypnogram over a span.
+ * The spans, not [SleepData.durationMs]: apps differ on whether that counts time awake.
+ */
+private fun richerSleepSession(first: SleepData, second: SleepData): SleepData {
+    val firstSpanMs = first.spanMs()
+    val secondSpanMs = second.spanMs()
+    val longerSpanMs = maxOf(firstSpanMs, secondSpanMs)
+    if (longerSpanMs > 0L && minOf(firstSpanMs, secondSpanMs) < longerSpanMs * PARTIAL_NIGHT_SPAN_RATIO) {
+        return if (firstSpanMs >= secondSpanMs) first else second
+    }
+    return compareBy<SleepData> { it.sleepRichnessScore() }
         .thenBy { it.durationMs }
         .thenBy { it.lastModifiedTime ?: Instant.EPOCH }
         .let { comparator -> if (comparator.compare(first, second) >= 0) first else second }
+}
+
+private fun SleepData.spanMs(): Long = Duration.between(startTime, endTime).toMillis().coerceAtLeast(0L)
 
 private fun SleepData.sleepRichnessScore(): Int =
     stages.size.coerceAtMost(200) * 10 +

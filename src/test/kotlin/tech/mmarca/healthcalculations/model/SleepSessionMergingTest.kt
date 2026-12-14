@@ -263,6 +263,56 @@ class SleepSessionMergingTest {
     }
 
     @Test
+    fun `mergeSleepSessions keeps a whole night over a partial one, however many stages the partial holds`() {
+        // OpenVitals#436: an overnight estimate written at 03:15 against the night Sleep as Android saved at 07:38.
+        val sleepAsAndroid = sleep(
+            id = "sleep-as-android",
+            source = "com.urbandroid.sleep",
+            start = "2026-12-01T22:00:00Z",
+            end = "2026-12-02T07:38:00Z",
+            stages = listOf(
+                stage("2026-12-01T22:00:00Z", "2026-12-02T01:00:00Z", SleepStage.STAGE_LIGHT),
+                stage("2026-12-02T01:00:00Z", "2026-12-02T03:00:00Z", SleepStage.STAGE_DEEP),
+                stage("2026-12-02T03:00:00Z", "2026-12-02T07:38:00Z", SleepStage.STAGE_LIGHT),
+            ),
+        )
+        val partialEstimate = sleep(
+            id = "openwatch",
+            source = "tech.mmarca.openwatch",
+            start = "2026-12-02T00:30:00Z",
+            end = "2026-12-02T03:15:00Z",
+            stages = minuteStages(from = "2026-12-02T00:30:00Z", count = 33, minutes = 5),
+        )
+
+        val merged = mergeSleepSessions(listOf(sleepAsAndroid, partialEstimate))
+
+        assertEquals("sleep-as-android", merged.single().id)
+        assertEquals(sleepAsAndroid.durationMs, merged.single().durationMs)
+    }
+
+    @Test
+    fun `mergeSleepSessions lets the richer session win from three quarters of the other's span up`() {
+        val stageless = sleep(
+            id = "phone",
+            source = "phone",
+            start = "2026-12-01T22:00:00Z",
+            end = "2026-12-02T06:00:00Z",
+        )
+        fun staged(end: String) = sleep(
+            id = "watch",
+            source = "watch",
+            start = "2026-12-01T23:00:00Z",
+            end = end,
+            stages = listOf(stage("2026-12-01T23:00:00Z", end, SleepStage.STAGE_LIGHT)),
+        )
+
+        // Six hours of eight: three quarters, a whole night with a hypnogram.
+        assertEquals("watch", mergeSleepSessions(listOf(stageless, staged("2026-12-02T05:00:00Z"))).single().id)
+        // A minute less: part of the night.
+        assertEquals("phone", mergeSleepSessions(listOf(stageless, staged("2026-12-02T04:59:00Z"))).single().id)
+    }
+
+    @Test
     fun `mergeSleepSessions keeps two different-source sessions that overlap under the ratio`() {
         // Only ~50% of the shorter session overlaps: genuinely distinct, kept.
         val first = sleep(
@@ -303,4 +353,16 @@ class SleepSessionMergingTest {
         endTime = Instant.parse(end),
         stageType = type,
     )
+
+    /** [count] back-to-back stages of [minutes] each from [from], light and deep in turn, as an estimator writes them. */
+    private fun minuteStages(from: String, count: Int, minutes: Long): List<SleepStage> {
+        val start = Instant.parse(from)
+        return List(count) { index ->
+            SleepStage(
+                startTime = start.plus(Duration.ofMinutes(minutes * index)),
+                endTime = start.plus(Duration.ofMinutes(minutes * (index + 1))),
+                stageType = if (index % 2 == 0) SleepStage.STAGE_LIGHT else SleepStage.STAGE_DEEP,
+            )
+        }
+    }
 }

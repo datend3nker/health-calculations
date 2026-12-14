@@ -73,7 +73,10 @@ data class MachineSummary(val machine: CardioMachine, val minutes: List<MachineM
  * [MovementRhythm.HZ], in g, a minute at a time: the median period of the minute's windows (each half
  * a window after the last), the autocorrelation's best lag in [CardioMachine]'s range. A minute in
  * which the wrist barely moves (under [STILL_SD_G]) counts nothing; a last minute shorter than a
- * window is read from the recording's last window.
+ * window is read from the recording's last window. A minute in which the wrist moves without the
+ * machine's rhythm (getting on or off it) is counted at its best lag all the same: on the same data
+ * set, moving about or playing basketball reaches the autocorrelation a rowing machine's arm does,
+ * so no floor tells them apart.
  *
  * Checked on UCI's Daily and Sports Activities (Altun and Barshan, CC BY 4.0): eight people five
  * minutes each on a rowing machine, an elliptical and a stepper, either arm, against the period of
@@ -108,7 +111,8 @@ object MachineAnalysis {
             period(magnitude, start, window, machine)?.let { periods += it }
             start += window / 2
         }
-        if (periods.isEmpty() && magnitude.size >= window) period(magnitude, magnitude.size - window, window, machine)?.let { periods += it }
+        // A minute shorter than a window (only the last can be) is read from the window that ends with it.
+        if (periods.isEmpty() && to >= window) period(magnitude, to - window, window, machine)?.let { periods += it }
         val period = periods.medianOrNull() ?: return null
         val seconds = (to - from).toDouble() / MovementRhythm.HZ
         val rate = 60.0 / period * machine.perPeriod
