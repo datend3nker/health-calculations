@@ -311,9 +311,9 @@ fun calculateHeartRateRecovery(
     }
 
     // Was the heart rate already falling before the stop? Compare against the
-    // highest reading of the last minute, not [peak], which only covers ten seconds.
+    // high of the last minute, not [peak], which only covers ten seconds.
     val atStop = nearest(ordered, recoveryStart, recoveryStartTolerance)
-    val recentHigh = maxBpmWithin(ordered, recoveryStart, cooldownLookback)
+    val recentHigh = recentHighWithin(ordered, recoveryStart, cooldownLookback)
     if (atStop != null &&
         recentHigh != null &&
         recentHigh - atStop.beatsPerMinute > cooldownBeforeStopDropBpm
@@ -413,24 +413,22 @@ private fun peak(ordered: List<HeartRateSample>, recoveryStart: Instant): Peak? 
     )
 }
 
-/** The highest reading in the [lookback] before [recoveryStart], or null. */
-private fun maxBpmWithin(
+/**
+ * The highest rate at least two readings in the [lookback] before [recoveryStart] reached: the
+ * second-highest reading, or null with fewer than two. One reading alone, a spike of the optical
+ * sensor, does not make the high, as [peak] does not trust one either.
+ */
+private fun recentHighWithin(
     ordered: List<HeartRateSample>,
     recoveryStart: Instant,
     lookback: Duration,
 ): Long? {
     val start = recoveryStart.minus(lookback)
-    var best: Long? = null
-    for (sample in ordered) {
-        if (sample.time.isBefore(start) || sample.time.isAfter(recoveryStart)) {
-            continue
-        }
-        val current = best
-        if (current == null || sample.beatsPerMinute > current) {
-            best = sample.beatsPerMinute
-        }
-    }
-    return best
+    return ordered
+        .filter { sample -> !sample.time.isBefore(start) && !sample.time.isAfter(recoveryStart) }
+        .map { sample -> sample.beatsPerMinute }
+        .sortedDescending()
+        .getOrNull(1)
 }
 
 private fun markAt(
