@@ -32,7 +32,7 @@ object SleepStageModel {
 
     /**
      * The stage of each minute in `[onset, end)` of [grid]; a minute that is not [known] (not worn)
-     * stays [EstimatedStage.UNKNOWN]. Null when the night has too little heart rate for the trees.
+     * stays [EstimatedStage.UNKNOWN]; the trees' minutes run through [SleepStageSmoothing]. Null when the night has too little heart rate for the trees.
      */
     fun stages(grid: WearMinuteGrid, onset: Int, end: Int, known: BooleanArray): Array<EstimatedStage>? {
         require(end > onset && known.size == end - onset) { "known must cover the night" }
@@ -60,7 +60,7 @@ object SleepStageModel {
             known,
         )
         val withMotion = moved >= MOTION_SHARE * worn
-        return classify(features, known, withMotion)
+        return SleepStageSmoothing.smooth(classify(features, known, withMotion))
     }
 
     /** Per-minute stages from [features] (rows `[0, end - onset)`), the movement model or the heart rate one. */
