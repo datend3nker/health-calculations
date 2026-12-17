@@ -30,6 +30,15 @@ class SleepWakeModelTest {
         }
     }
 
+    /** The reference values are scipy's median_filter(size=11, mode="nearest") on the same twelve values. */
+    @Test
+    fun `the wake probabilities are a centred median over eleven minutes, the ends repeated`() {
+        val input = floatArrayOf(0.9f, 0.1f, 0.8f, 0.2f, 0.7f, 0.3f, 0.6f, 0.4f, 0.5f, 0.95f, 0.05f, 0.85f)
+        val expected = floatArrayOf(0.9f, 0.8f, 0.7f, 0.6f, 0.6f, 0.5f, 0.5f, 0.6f, 0.6f, 0.7f, 0.85f, 0.85f)
+        val actual = SleepWakeModel.smooth(input)
+        for (i in expected.indices) assertEquals("minute $i", expected[i], actual[i], 1e-6f)
+    }
+
     @Test
     fun `a worn night is sleep inside, and the charger is never sleep whatever the signals`() {
         val start = Instant.parse("2026-03-01T22:00:00Z")
