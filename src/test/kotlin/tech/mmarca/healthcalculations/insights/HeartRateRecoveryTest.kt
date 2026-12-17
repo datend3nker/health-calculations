@@ -244,6 +244,21 @@ class HeartRateRecoveryTest {
     }
 
     @Test
+    fun `one stray reading in the last minute is not an easing-off`() {
+        // A run as a Galaxy Watch recorded it: 158 to 161 for the last minute, one reading of 166
+        // at -31 s, 160 at the stop, then a clean fall. One reading alone does not make the high.
+        val samples = buildList {
+            for (t in -60..0) add(hr(t, if (t == -31) 166L else 160L))
+            for (t in 1..300) add(hr(t, (160L - t / 2).coerceAtLeast(110L)))
+        }
+
+        val reading = calculate(samples)
+
+        assertFalse(HeartRateRecoveryIssue.COOLDOWN_BEFORE_STOP in reading.issues)
+        assertTrue(reading.quality != HeartRateRecoveryQuality.INVALID)
+    }
+
+    @Test
     fun `a heart rate that ROSE after the stop is not a recovery`() {
         val samples = buildList {
             for (t in -180..0 step 60) add(hr(t, 113))
