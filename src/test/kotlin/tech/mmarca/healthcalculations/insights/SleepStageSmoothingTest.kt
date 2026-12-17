@@ -77,6 +77,15 @@ class SleepStageSmoothingTest {
     }
 
     @Test
+    fun `an awakening of under five minutes is joined, one of five stays`() {
+        val short = night(light to 20, awake to 4, light to 20)
+        val long = night(light to 20, awake to 5, light to 20)
+
+        assertEquals(listOf(light to 44), runs(SleepStageSmoothing.smooth(short)))
+        assertEquals(listOf(light to 20, awake to 5, light to 20), runs(SleepStageSmoothing.smooth(long)))
+    }
+
+    @Test
     fun `an empty night is empty`() {
         assertEquals(0, SleepStageSmoothing.smooth(emptyArray()).size)
     }

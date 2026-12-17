@@ -9,7 +9,9 @@ package tech.mmarca.healthcalculations.insights
  * the stage reports of consumer sleep trackers show):
  * 1. a majority vote over [VOTE_MINUTES] around each minute, a tie keeping the minute's own stage;
  * 2. a run shorter than its stage's minimum joins the longer of its neighbours, the shortest first,
- *    until none is left: [MIN_DEEP_MINUTES], [MIN_REM_MINUTES], [MIN_LIGHT_MINUTES], [MIN_AWAKE_MINUTES].
+ *    until none is left: [MIN_DEEP_MINUTES], [MIN_REM_MINUTES], [MIN_LIGHT_MINUTES], [MIN_AWAKE_MINUTES]. The five for awake
+ *    is an app heuristic: on eight nights of one wearer who slept through, the trees put 14 minutes of awake in the
+ *    middle of a night in three stretches, and a shorter one is mostly flicker.
  * A minute with no stage ([EstimatedStage.UNKNOWN], the watch was not worn) is never changed and
  * never voted on: a run does not join across it.
  */
@@ -18,7 +20,7 @@ internal object SleepStageSmoothing {
     const val MIN_DEEP_MINUTES = 5
     const val MIN_REM_MINUTES = 5
     const val MIN_LIGHT_MINUTES = 3
-    const val MIN_AWAKE_MINUTES = 3
+    const val MIN_AWAKE_MINUTES = 5
 
     fun smooth(stages: Array<EstimatedStage>): Array<EstimatedStage> {
         val voted = vote(stages)
