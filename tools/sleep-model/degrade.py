@@ -50,7 +50,7 @@ def no_acc(f):
 
 def partial_acc(f, n):
     f[4] = str(int(f[4]) | SPARSE)
-    f[6] = str(int(round(int(f[6]) * n / max(int(f[5]), 1))))  # the movement count sums over the samples
+    # Field 6 is the movement already normalised to 300 samples (extract_sm.py), so fewer samples leave it as it is.
     f[5] = str(n)
 
 

@@ -1,4 +1,4 @@
-"""Sleep stage model on SM lines: LightGBM per minute + HMM/Viterbi smoothing, 5-fold CV by subject.
+"""Sleep stage model on SM lines: LightGBM per minute + HMM/Viterbi smoothing, 5-fold CV by subject (a degraded copy stays with its source).
 
 Compared on the same minutes and metrics with the production estimator's default predictions
 (exported by the Kotlin trainer to <kt>/<SID>.kt).
@@ -21,6 +21,25 @@ NOWIN = "--nowin" in sys.argv
 NORM = "--norm" in sys.argv
 BALANCE = "--balance" in sys.argv  # every dataset weighs the same in training
 SEED = 7
+# Datasets that are one wearer's nights (the own watch): all of them stay in one fold. Named on the command line.
+ONE_WEARER = {sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--one-wearer" and i + 1 < len(sys.argv)}
+
+
+def group(s):
+    """The person a night belongs to: a degraded copy <ds>__<tag> is its source's subject, so it shares the group."""
+    base = s.ds.split("__")[0]
+    return base if base in ONE_WEARER else (base, s.id)
+
+
+def folds_by_group(subs, k):
+    """k folds that never split a person, a degraded copy of a night, or one wearer's nights across two folds."""
+    keys = sorted({group(s) for s in subs}, key=str)
+    order = np.random.default_rng(SEED).permutation(len(keys))
+    fold_of = {keys[i]: n % k for n, i in enumerate(order)}
+    folds = [[] for _ in range(k)]
+    for s in subs:
+        folds[fold_of[group(s)]].append(s)
+    return folds
 
 
 def load(sm_dir, kt_dir, sid):
@@ -263,10 +282,11 @@ def cross(train_subs, test_subs, tag):
 
 def dataset_classifier(subs):
     """How well the features tell the datasets apart (by subject, 5-fold): a device fingerprint."""
-    names = sorted({s.ds for s in subs}); rng = np.random.default_rng(SEED); order = rng.permutation(len(subs))
+    names = sorted({s.ds for s in subs})
+    folds = folds_by_group(subs, 5)
     hit = tot = 0
     for k in range(5):
-        te = [subs[i] for i in order[k::5]]; tr = [subs[i] for i in order if i not in set(order[k::5])]
+        te = folds[k]; tr = [s for j in range(5) if j != k for s in folds[j]]
         X = pd.concat([s.X for s in tr]); y = np.concatenate([[names.index(s.ds)] * len(s.X) for s in tr])
         m = lgb.train(dict(objective="multiclass", num_class=len(names), verbose=-1, num_leaves=15, seed=SEED), lgb.Dataset(X, y), 100)
         for s in te:
@@ -304,15 +324,14 @@ def main():
             for ds in sorted({s.ds for s in subs if base(s.ds) == g and not rand(s.ds)}):
                 evaluate(model, fr, [s for s in subs if s.ds == ds], f"lodo {ds}")
         return
-    rng = np.random.default_rng(SEED); order = rng.permutation(len(subs))
-    folds = [[subs[i] for i in order[k::5]] for k in range(5)]
+    folds = folds_by_group(subs, 5)
     show("production default", score(subs, [s.kt for s in subs]))
     out = {"raw": [], "hmm": []}; test_all = []
     alphas = [0.3, 0.5, 0.7, 1.0, 1.5]
     for k in range(5):
         test = folds[k]; train_ = [s for j in range(5) if j != k for s in folds[j]]
         # inner OOF on the training subjects to choose the HMM's emission weight
-        inner = [train_[j::4] for j in range(4)]
+        inner = folds_by_group(train_, 4)
         oof = {a: [] for a in alphas}; ref = []
         logT = transitions(train_)
         for j in range(4):

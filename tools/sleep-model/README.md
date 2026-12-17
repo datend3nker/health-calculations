@@ -95,6 +95,12 @@ sleep/wake figures don't depend on that.
 
 ## Results (2026-12-08)
 
+**Two corrections after a review (2026-12-17).** The figures below are leave-one-dataset-out, which keeps a dataset's degraded copies with it, so the
+split did not leak into them. But `gbdt.py`'s default 5-fold run and `--dsclf` cut the pooled nights one by one, so a degraded copy of a night could
+train a model tested on that night; they now split by person (`--one-wearer <set>` keeps one wearer's nights in one fold). And `degrade.py` scaled the
+already normalised movement of a partial minute by its sample count, which made those minutes too still; it now leaves it as it is. The shipped trees
+were trained on copies made before this fix: retrain them (steps 2 to 5 above) before relying on the power-save rows.
+
 All figures are kappa against PSG, with each dataset left out of training together with its copies. TST error is
 the total sleep time error in minutes.
 
