@@ -34,10 +34,13 @@ set `SLEEP_DATA` to use another.
 
 | Set | Device | Nights | Signals | Licence | How to get it |
 |---|---|---|---|---|---|
-| DREAMT | Empatica E4 | 100 | ACC 32 Hz, HR, skin temperature, PSG | PhysioNet credentialed (do not redistribute) | `fetch_dreamt.sh` (HF mirror `bsaenz/dreamt`), then `extract_sm.py` |
-| Walch 2019 | Apple Watch | 31 | ACC, HR, PSG | ODC-By | PhysioNet `sleep-accel`, then `extract_walch.py` |
-| Newcastle 2015 | GENEActiv | 27 (of 28) | ACC 85.7 Hz, temperature, PSG, no HR | open (Newcastle Univ.) | `dataset_psgnewcastle2015`, then `extract_newcastle.py` |
-| BIDSleep | various | ~380 | HR 5 s, ACC 50 Hz, Dreem labels | see dataset | `fetch_bidsleep.sh` (slow, resumable). **Not used yet.** |
+| DREAMT | Empatica E4 | 100 | ACC 32 Hz, HR, skin temperature, PSG | PhysioNet credentialed (do not redistribute) | [PhysioNet `dreamt`](https://physionet.org/content/dreamt/) (sign the data use agreement); `fetch_dreamt.sh` ([HF mirror `bsaenz/dreamt`](https://huggingface.co/datasets/bsaenz/dreamt)), then `extract_sm.py` |
+| Walch 2019 | Apple Watch | 31 | ACC, HR, PSG | ODC-By | [PhysioNet `sleep-accel`](https://physionet.org/content/sleep-accel/1.0.0/), then `extract_walch.py` |
+| Newcastle 2015 | GENEActiv | 27 (of 28) | ACC 85.7 Hz, temperature, PSG, no HR | open (Newcastle Univ.) | [Zenodo 1160410](https://zenodo.org/records/1160410), then `extract_newcastle.py` |
+| BIDSleep | Apple Watch | 253 (47 people) | instantaneous HR, ACC 3-axis, Dreem 2 EEG headband labels (AASM, not full PSG) | ODC-By | [PhysioNet `bidsleep-dataset`](https://physionet.org/content/bidsleep-dataset/1.0.1/); `fetch_bidsleep.sh` (slow, resumable). **Not used yet.** |
+| TILES-2018 | Fitbit Charge 2 | ~6000 | HR per minute, Fitbit's own stages (no PSG) | login, terms not stated | [tiles-data.isi.edu](https://tiles-data.isi.edu/). **Not used: the labels are Fitbit's estimate, not a reference.** |
+| AAUWSS | Empatica E4 | 13 | BVP, ACC, EDA, temperature, PSG (AASM, one rater) | CC BY 4.0 | [Zenodo 16919071](https://zenodo.org/records/16919071) (6.6 GB, `aligned_sleep_data_set`). **Not used yet.** |
+| Wearanize+ | Empatica E4, Zmax headband, ActivPAL | 130 (one night each) | E4 signals, PSG | see the Radboud Data Repository | [paper](https://doi.org/10.1093/sleepadvances/zpaf094) names the repository; code at [Zenodo 14892765](https://zenodo.org/records/14892765) (MIT, no data). **Not used yet.** |
 | own watch | Galaxy Watch7 | 6 | the app's SM minutes, SK, Samsung stages as reference | private | `pull_watch.sh` (debug build, run-as), then `extract_watch.py` |
 
 - **Format:** every extractor writes the watch's own wire format, `<id>.sm` (SM lines, spec v3 in OpenWatch
@@ -54,6 +57,17 @@ set `SLEEP_DATA` to use another.
   - `<set>__rand1..3` combine these at random and are **training only**. `<set>__s-*` are fixed test scenarios.
   - The patterns come from real nights of a Galaxy Watch7 (2026-12-03 was in power save).
 
+### Papers
+
+- Walch et al. 2019, [Sleep 42(12) zsz180](https://doi.org/10.1093/sleep/zsz180): the `sleep-accel` set and its baselines (Apple Watch, PSG). Also mirrored at [NSRR `sleepaccel`](https://sleepdata.org/datasets/sleepaccel).
+- Kudo et al. 2022, [IEEE LifeTech](https://doi.org/10.1109/LifeTech53646.2022.9754876): deep-learning sleep staging from acceleration and heart rate of a consumer wearable.
+- Perez-Pozuelo et al. 2022, [Sci Rep 12](https://doi.org/10.1038/s41598-022-11792-7): sleep and wake from heart rate alone, over 2000 nights, no labels needed (CC BY).
+- Song et al., [IEEE TBME](https://doi.org/10.1109/TBME.2025.3612158): the BIDSleep companion paper. Labels: `expert_label` is the reviewed one, `dreem_label` the automatic one.
+- Moebus et al. 2025, [Nightbeat, IEEE JBHI 29(2)](https://doi.org/10.1109/JBHI.2024.3514293): heart rate from a wrist accelerometer during sleep ([code and data](https://github.com/eth-siplab/Nightbeat)).
+- Sikder et al. 2025, [Wearanize+, SLEEP Advances](https://doi.org/10.1093/sleepadvances/zpaf094).
+- Djanian et al. 2026, [Physiol Meas](https://doi.org/10.1088/1361-6579/ae5458): AAUWSS and PPG/ECG sleep staging.
+- Feng et al. 2025, [TILES-2018 Sleep Benchmark, arXiv 2507.03520](https://arxiv.org/abs/2507.03520): benchmark against Fitbit's own stages, so a measure of agreement with Fitbit, not of sleep.
+
 ## Pipeline
 
 ```sh
@@ -65,8 +79,8 @@ D=${SLEEP_DATA:-~/datasets}
 
 # 1. extract (once per set)
 .venv/bin/python -I extract_sm.py $D/dreamt/data_64Hz $D/sm
-.venv/bin/python -I extract_walch.py <walch dir> $D/sm_walch
-.venv/bin/python -I extract_newcastle.py <newcastle dir> $D/sm_nc
+.venv/bin/python extract_walch.py <walch dir> $D/sm_walch
+.venv/bin/python extract_newcastle.py <newcastle dir> $D/sm_nc
 # 2. degraded copies, and the production estimator's predictions (kt*) for each
 ./make_copies.sh
 # 3. the model's inputs, computed by the library itself
