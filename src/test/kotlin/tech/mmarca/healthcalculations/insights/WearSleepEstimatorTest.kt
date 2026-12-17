@@ -9,6 +9,7 @@ import org.junit.Test
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.minutes
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.table
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.worn
+import tech.mmarca.healthcalculations.model.SleepMinuteKind
 
 /**
  * The nights that must never exist (a watch on a table, on the charger,
@@ -66,6 +67,21 @@ class WearSleepEstimatorTest {
             minutes(start.plusSeconds(100 * 60), 500) { _, time -> table(time) }
 
         assertNull(WearSleepEstimator.estimate(rows))
+    }
+
+    @Test
+    fun `minutes the watch was sure of as awake stay awake in the night`() {
+        val rows = WearSleepFixtures.wornNight(start).mapIndexed { index, row ->
+            if (index in 230..239) WearSleepFixtures.worn(row.time, movement = 0f, heartRate = 56f, kind = SleepMinuteKind.AWAKE) else row
+        }
+
+        val night = WearSleepEstimator.estimate(rows)!!
+
+        for (index in 230..239) {
+            val at = rows[index].time
+            val stage = night.session.stages.first { !at.isBefore(it.start) && at.isBefore(it.end) }.stage
+            assertEquals("minute $index", EstimatedStage.AWAKE, stage)
+        }
     }
 
     @Test

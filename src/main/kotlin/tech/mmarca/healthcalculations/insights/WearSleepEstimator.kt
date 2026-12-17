@@ -99,6 +99,10 @@ object WearSleepEstimator {
                 .let { it != null && it != EstimatedStage.UNKNOWN }
         }
         val stages = SleepStageModel.stages(grid, onset, end, known) ?: return null
+        // The watch was sure of these minutes (the screen was on): the trees do not overrule it.
+        for (offset in stages.indices) {
+            if (known[offset] && grid.kinds[onset + offset] == SleepMinuteKind.AWAKE) stages[offset] = EstimatedStage.AWAKE
+        }
         val spans = mutableListOf<EstimatedStageSpan>()
         var runStart = 0
         for (index in 1..stages.size) {
