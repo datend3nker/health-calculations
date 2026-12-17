@@ -79,8 +79,8 @@ D=${SLEEP_DATA:-~/datasets}
 
 # 1. extract (once per set)
 .venv/bin/python -I extract_sm.py $D/dreamt/data_64Hz $D/sm
-.venv/bin/python -I extract_walch.py <walch dir> $D/sm_walch
-.venv/bin/python -I extract_newcastle.py <newcastle dir> $D/sm_nc
+.venv/bin/python extract_walch.py <walch dir> $D/sm_walch
+.venv/bin/python extract_newcastle.py <newcastle dir> $D/sm_nc
 # 2. degraded copies, and the production estimator's predictions (kt*) for each
 ./make_copies.sh
 # 3. the model's inputs, computed by the library itself
