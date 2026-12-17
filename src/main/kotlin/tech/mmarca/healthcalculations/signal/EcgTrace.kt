@@ -60,11 +60,15 @@ object EcgTrace {
             (from until minOf(from + sampleRateHz, n)).filter { !flat[it].isNaN() }.maxOfOrNull { abs(flat[it]) }
         }
         val beat = swings.medianOrNull()?.toFloat() ?: 0f
-        if (beat <= 0f) return flat
+        // A flat trace leaves only the float error of its baseline, which a gain would blow up to a beat's height.
+        if (beat < MIN_BEAT_MILLIVOLTS) return FloatArray(n) { if (flat[it].isNaN()) Float.NaN else 0f }
         val gain = BEAT_MILLIVOLTS / beat
         return FloatArray(n) { flat[it] * gain }
     }
 
     private const val BASELINE_SECONDS = 0.8f
     private const val BEAT_MILLIVOLTS = 1.2f
+
+    /** A typical swing under a microvolt is no beat. */
+    private const val MIN_BEAT_MILLIVOLTS = 0.001f
 }

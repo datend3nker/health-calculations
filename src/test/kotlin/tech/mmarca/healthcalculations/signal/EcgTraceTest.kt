@@ -46,6 +46,16 @@ class EcgTraceTest {
     }
 
     @Test
+    fun `a flat trace stays flat when its level is not exact in a float`() {
+        // 0.3 mV has no exact float: the baseline leaves an error of about 3e-8 mV, which must not be scaled to a beat.
+        val raw = FloatArray(1_000) { if (it == 7) Float.NaN else 0.3f }
+        val flat = EcgTrace.flattened(raw, 500)
+
+        assertTrue(flat[7].isNaN())
+        assertTrue(flat.filterNot { it.isNaN() }.all { it == 0f })
+    }
+
+    @Test
     fun `seconds with no sample do not change the scale of the rest`() {
         // 500 Hz, 10 s, a beat of 1 unit each second; the same trace with six whole seconds missing.
         val whole = FloatArray(5_000) { if (it % 500 == 250) 1f else 0f }
