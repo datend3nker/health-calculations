@@ -53,11 +53,12 @@ accelerometer scatters about ten times more than a watch's in deep sleep and rea
 
 ## Checking a change against PSG
 
-Two scripts score models against the sleep-accel PSG stages, never against Samsung. They read
+Three scripts score models against the sleep-accel PSG stages, never against Samsung. Samsung Health makes its own mistakes, so only the PSG counts as ground truth. They read
 the same `SLEEP_EVAL_OUT` and `DREAMT_COMPACT` as `evaluate.py`; DREAMT always trains and is never scored.
 
     python psg_loso.py   # rules, motion and heart model, leave one subject out, with bootstrap CIs and a Wilcoxon test per night
     python -u hpo.py     # nested cross-validation of the model's settings
+    python psg_ensemble.py fold N / report   # a bidirectional GRU and its mixes with the forest (below)
 
 `hpo.py` searches 16 settings (rounds and learning rate, leaves, minimum samples per leaf, L2)
 and a calibration `alpha` (the score plus `alpha * log(class prior)`, which the exported trees
@@ -69,6 +70,42 @@ on 8 cores. To try other settings, edit `GRID` and `ALPHAS` at its top.
 
 The last run (2026-12-07) chose the same settings in every outer fold: 150 rounds, learning rate
 0.07, 7 leaves, at least 100 minutes per leaf, L2 1.0, `alpha` 0.5.
+
+## Other models, against PSG (2026-12-17)
+
+Looked for a better model first: the open wrist-sleep-staging projects are Walch et al.'s
+`sleep_classifiers`, `MADSOLSEN/SleepStagePrediction` (a pretrained U-Net on 32 Hz raw
+accelerometry and PPG), `DrapantAlex/wearable-sleep-staging` (a BiLSTM and a forest) and SleepPPG-Net.
+None ships a licence file, so none is used as code. MADSOLSEN needs the raw signal of a whole night, which
+the watch does not keep (it keeps minutes and short PPG windows for the HRV), so it could not be tried.
+The two that read heart rate and movement use sleep-accel as we do; their ideas were rebuilt on our minute
+features in `psg_ensemble.py`.
+
+Subject-grouped 8-fold cross validation, 31 sleep-accel nights, Cohen's kappa against the PSG, 4 stages.
+The GRU is two bidirectional layers of 48 units over the whole night (random 480-minute crops, 40 epochs,
+class weights by the square root of the inverse frequency); "3 starts" is the mean of the probabilities of
+three seeds. A second split of the nights (seed 1) gave the last table; the first split is in the text.
+
+| Model | Inputs | kappa | median night | wake recall | share deep / REM |
+|---|---|---|---|---|---|
+| Trees (HGB, the shipped kind) | movement + HR | 0.45 | 0.44 | 0.62 | 0.15 / 0.25 |
+| Random forest | movement + HR | 0.47 | 0.47 | 0.64 | 0.16 / 0.26 |
+| GRU, 3 starts | HR only | 0.52 | 0.51 | 0.48 | 0.16 / 0.25 |
+| GRU, 3 starts | movement + HR | 0.44 | 0.44 | 0.50 | 0.13 / 0.24 |
+| **Mean of forest, both GRUs** | | **0.535** | **0.55** | 0.57 | 0.13 / 0.24 |
+
+The PSG has 0.14 deep and 0.22 REM. The mix was chosen before the second split was run: on the first split
+(majority vote over single runs) the same mix reached 0.52 against 0.45 for the trees, so the gain of about
+0.07 appeared twice. `gru_HR + gru_mv` alone reaches 0.527: the forest adds little.
+
+What it does not show: 31 healthy nights from one Apple Watch study, one family of split, no restless
+sleepers, no apnoea, nothing from our own watch. A single GRU run swings by 0.04 kappa between seeds. Against
+Samsung's stages on 36 Health Connect nights a single GRU on heart rate scored 0.51 against 0.39 for the
+trees; that is a similarity to Samsung, not an accuracy, and is not used for choosing.
+
+Not built: running the GRUs would mean a plain-Kotlin bidirectional GRU in this library (six small
+networks), a parity test against Python and a cost check on the watch. DREAMT (100 more PSG nights, restricted
+on PhysioNet) is the next check before that.
 
 ## Last export
 
