@@ -65,13 +65,14 @@ data class AcuteChronicLoad(
  * verdict only describes how this week compares with the last four; it does not predict injury.
  *
  * [dailyLoad] holds a day's load; a day missing from it is a day without a record and counts as
- * 0 for the sums, but not as a day with data. Null with fewer than [MinimumLoadHistoryDays] days
+ * 0 for the sums, but not as a day with data. A non-finite entry (NaN, infinity) is invalid, not
+ * a rest day: it is left out and does not count as a day with data. Null with fewer than [MinimumLoadHistoryDays] days
  * with an entry in the 28 days ending on [endDate].
  */
 fun acuteChronicLoad(dailyLoad: Map<LocalDate, Double>, endDate: LocalDate): AcuteChronicLoad? {
     val chronicStart = endDate.minusDays(ChronicLoadDays - 1L)
     val acuteStart = endDate.minusDays(AcuteLoadDays - 1L)
-    val window = dailyLoad.filterKeys { it in chronicStart..endDate }
+    val window = dailyLoad.filter { (day, load) -> day in chronicStart..endDate && load.isFinite() }
     if (window.size < MinimumLoadHistoryDays) return null
     val acute = window.filterKeys { it >= acuteStart }.values.sumOf { max(it, 0.0) }
     val chronicWeekly = window.values.sumOf { max(it, 0.0) } * AcuteLoadDays / ChronicLoadDays
@@ -125,7 +126,7 @@ private const val ElevatedRestingHeartRateFactor = 1.2
  * - a [verdict] of [TrainingLoadVerdict.SPIKE] lengthens them by 20 %;
  * - a resting heart rate ([restingHeartRateDeltaPercent]) more than 5 % above the baseline
  *   lengthens them by 20 %.
- * Null for a null or non-positive [sessionLoad] or [usualSessionLoad].
+ * Null for a non-positive or non-finite [sessionLoad] or [usualSessionLoad].
  */
 fun recoveryTimeHours(
     sessionLoad: Double,
@@ -134,6 +135,7 @@ fun recoveryTimeHours(
     restingHeartRateDeltaPercent: Double? = null,
     verdict: TrainingLoadVerdict? = null,
 ): Double? {
+    if (!sessionLoad.isFinite() || !usualSessionLoad.isFinite()) return null
     if (sessionLoad <= 0.0 || usualSessionLoad <= 0.0) return null
     var hours = UsualSessionRecoveryHours * sqrt(sessionLoad / usualSessionLoad)
     heartRateRecoveryDropBpm?.let {

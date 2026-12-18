@@ -94,4 +94,21 @@ class TrainingLoadWeekTest {
         assertNull(recoveryTimeHours(0.0, 50.0))
         assertNull(recoveryTimeHours(50.0, 0.0))
     }
+
+    @Test
+    fun nonFiniteLoadsGiveNullRecoveryTime() {
+        assertNull(recoveryTimeHours(Double.NaN, 50.0))
+        assertNull(recoveryTimeHours(50.0, Double.NaN))
+        assertNull(recoveryTimeHours(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun nonFiniteDailyLoadsAreLeftOutNotCountedAsRest() {
+        val load = days(28) { 50.0 } + (end to Double.POSITIVE_INFINITY)
+        val result = nn(acuteChronicLoad(load, end))
+        assertEquals(27, result.daysWithData)
+        assertTrue(result.acuteLoad.isFinite())
+        assertTrue(result.chronicWeeklyLoad.isFinite())
+        assertNull(acuteChronicLoad(days(13) { 50.0 } + (end.minusDays(20) to Double.NaN), end))
+    }
 }
