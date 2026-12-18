@@ -403,9 +403,12 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
  */
 private const val MinimumDaytimeWindowsForConfidence = 3
 
-/** True when the day carries daytime HRV windows; the night scalar is then not read for stress. */
-private fun hasDaytimeHrv(data: DaySignals): Boolean =
-    data.daytimeHrvRmssdMs != null || data.daytimeHrvSampleCount > 0
+/**
+ * True when the day carries a daytime rMSSD; the night scalar is then not read for stress. A
+ * window count without that rMSSD (too few windows for a daily value) is no daytime HRV: the
+ * night path applies, and the two are never averaged.
+ */
+private fun hasDaytimeHrv(data: DaySignals): Boolean = data.daytimeHrvRmssdMs != null
 
 /**
  * The daytime value against the daytime baseline. Without that baseline it is
@@ -525,7 +528,7 @@ private fun stressDataCoverage(data: DaySignals): Pair<List<String>, List<Stress
     }
     if (DaySignal.HRV in data.loadedMetrics && hasDaytimeHrv(data)) {
         val count = data.daytimeHrvSampleCount.toDouble()
-        if (data.daytimeHrvBaselineRmssdMs != null) {
+        if (data.daytimeHrvRmssdMs != null && data.daytimeHrvBaselineRmssdMs != null) {
             coverage += "HRV used ${data.daytimeHrvSampleCount} daytime windows, held against your daytime baseline."
             items += StressListItem(StressItemTemplate.COVERAGE_DAYTIME_HRV_POINTS, listOf(count))
         } else {

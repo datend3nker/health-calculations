@@ -48,7 +48,10 @@ data class DaySignals(
     val daytimeHrvRmssdMs: Double? = null,
     /** The person's own daytime baseline, see `daytimeRmssdBaseline`. Null without one. */
     val daytimeHrvBaselineRmssdMs: Double? = null,
-    /** How many daytime windows [daytimeHrvRmssdMs] rests on. */
+    /**
+     * How many daytime windows [daytimeHrvRmssdMs] rests on. Only read together with it: a count
+     * while [daytimeHrvRmssdMs] is null selects no daytime path.
+     */
     val daytimeHrvSampleCount: Int = 0,
 )
 
