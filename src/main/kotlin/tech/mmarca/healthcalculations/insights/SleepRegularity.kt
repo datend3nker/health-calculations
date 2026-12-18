@@ -119,8 +119,9 @@ private fun SleepData.sleepWake(): Instant =
     stages.filter { it.stageType.isSleepStage() }.maxOfOrNull { it.endTime } ?: endTime
 
 private fun SleepData.asleepIntervals(): List<Pair<Instant, Instant>> {
-    val asleep = stages.filter { it.stageType.isSleepStage() }
-    return if (asleep.isEmpty()) listOf(startTime to endTime) else asleep.map { it.startTime to it.endTime }
+    // Only a session with no stages at all counts whole; staged but never asleep is not asleep.
+    if (stages.isEmpty()) return listOf(startTime to endTime)
+    return stages.filter { it.stageType.isSleepStage() }.map { it.startTime to it.endTime }
 }
 
 private fun List<Pair<Instant, Instant>>.isAsleepAt(t: Instant): Boolean =

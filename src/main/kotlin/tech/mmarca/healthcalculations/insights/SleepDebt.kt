@@ -3,7 +3,7 @@ package tech.mmarca.healthcalculations.insights
 import java.time.LocalDate
 import java.time.ZoneId
 import tech.mmarca.healthcalculations.model.SleepData
-import tech.mmarca.healthcalculations.model.asleepDurationMs
+import tech.mmarca.healthcalculations.model.SleepStage
 import tech.mmarca.healthcalculations.model.dailyNaps
 import tech.mmarca.healthcalculations.model.dailySleepSummary
 import tech.mmarca.healthcalculations.preferences.SleepWindow
@@ -88,10 +88,46 @@ fun totalSleepMinutesByDate(
     extraNapMinutes: Map<LocalDate, Double> = emptyMap(),
 ): Map<LocalDate, Double> = buildMap {
     for (date in dates) {
-        val night = dailySleepSummary(sessions, date, sleepWindow, zone)?.asleepDurationMs()
-        val naps = dailyNaps(sessions, date, sleepWindow, zone).sumOf { it.asleepDurationMs() }
+        val night = dailySleepSummary(sessions, date, sleepWindow, zone)
+        val naps = dailyNaps(sessions, date, sleepWindow, zone)
         val extra = extraNapMinutes[date]
-        if (night == null && naps == 0L && extra == null) continue
-        put(date, ((night ?: 0L) + naps) / 60_000.0 + (extra ?: 0.0))
+        // The union, so two recordings of the same nap (or a nap over the night) count once.
+        val asleepMs = unionAsleepMs(listOfNotNull(night) + naps)
+        if (night == null && asleepMs == 0L && extra == null) continue
+        put(date, asleepMs / 60_000.0 + (extra ?: 0.0))
     }
 }
+
+/**
+ * Time asleep across [sessions] as the union of their asleep intervals: the sleep-stage epochs
+ * (awake stages excluded), or the whole session when it has no sleep-stage epochs, as
+ * [asleepDurationMs] reads it. Overlapping recordings count once; separate ones add.
+ */
+private fun unionAsleepMs(sessions: List<SleepData>): Long {
+    val intervals = sessions.flatMap { session ->
+        val asleep = session.stages.filter { it.stageType in AsleepStageTypes }
+        if (asleep.isEmpty()) listOf(session.startTime to session.endTime)
+        else asleep.map { it.startTime to it.endTime }
+    }.filter { it.second.isAfter(it.first) }.sortedBy { it.first }
+    var total = 0L
+    var start: java.time.Instant? = null
+    var end: java.time.Instant? = null
+    for ((s, e) in intervals) {
+        if (start == null || end == null || s.isAfter(end)) {
+            if (start != null && end != null) total += end.toEpochMilli() - start.toEpochMilli()
+            start = s
+            end = e
+        } else if (e.isAfter(end)) {
+            end = e
+        }
+    }
+    if (start != null && end != null) total += end.toEpochMilli() - start.toEpochMilli()
+    return total
+}
+
+private val AsleepStageTypes = setOf(
+    SleepStage.STAGE_SLEEPING,
+    SleepStage.STAGE_LIGHT,
+    SleepStage.STAGE_DEEP,
+    SleepStage.STAGE_REM,
+)

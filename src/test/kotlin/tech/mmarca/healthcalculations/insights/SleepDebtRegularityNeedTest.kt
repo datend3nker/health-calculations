@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.mmarca.healthcalculations.model.SleepData
+import tech.mmarca.healthcalculations.model.SleepStage
 import tech.mmarca.healthcalculations.preferences.SleepWindow
 
 class SleepDebtRegularityNeedTest {
@@ -135,5 +136,38 @@ class SleepDebtRegularityNeedTest {
         val personal = calculateSleepScore(session, emptyList(), zone, 30, personalNeed = SleepNeedRange(560.0, 580.0, 600.0, 20))
         assertNotNull(personal.durationTarget)
         assertTrue(personal.durationPoints < base.durationPoints)
+    }
+
+    @Test
+    fun `overlapping recordings of one nap count once and separate naps add`() {
+        val date = LocalDate.of(2026, 6, 10)
+        fun nap(id: String, h: Int, m: Int, minutes: Long): SleepData {
+            val start = date.atTime(h, m).atZone(zone).toInstant()
+            return SleepData(id, start, start.plus(Duration.ofMinutes(minutes)), minutes * 60_000, "test")
+        }
+        val sessions = listOf(
+            nap("a", 14, 0, 30),
+            nap("b", 14, 0, 30),
+            nap("c", 14, 10, 30),
+            nap("d", 16, 0, 20),
+        )
+        val minutes = totalSleepMinutesByDate(sessions, listOf(date), zone = zone)[date]
+        // 14:00-14:40 once, plus 16:00-16:20.
+        assertEquals(60.0, minutes!!, 0.001)
+    }
+
+    @Test
+    fun `a staged session with no sleep stage is not asleep in the regularity index`() {
+        val awakeOnly = nights(7) { d ->
+            val n = night(d)
+            n.copy(stages = listOf(SleepStage(n.startTime, n.endTime, SleepStage.STAGE_AWAKE)))
+        }
+        // Nobody asleep at any time: every minute agrees with the day before.
+        assertEquals(100.0, sleepRegularityIndex(awakeOnly, end, zone = zone)!!.percentAgreement, 0.001)
+        val shifted = nights(7) { d ->
+            val n = if (d.dayOfMonth % 2 == 0) night(d, wakeHour = 10) else night(d)
+            n.copy(stages = listOf(SleepStage(n.startTime, n.endTime, SleepStage.STAGE_AWAKE)))
+        }
+        assertEquals(100.0, sleepRegularityIndex(shifted, end, zone = zone)!!.percentAgreement, 0.001)
     }
 }
