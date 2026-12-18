@@ -163,6 +163,7 @@ fun calculateSleepScoresByDate(
     zone: ZoneId = ZoneId.systemDefault(),
     ageYears: Int? = null,
     overnightHrvByDate: Map<LocalDate, OvernightHrvInput> = emptyMap(),
+    personalNeed: SleepNeedRange? = null,
 ): Map<LocalDate, SleepScoreEstimate> {
     if (end.isBefore(start)) return emptyMap()
 
@@ -182,6 +183,7 @@ fun calculateSleepScoresByDate(
             zone = zone,
             ageYears = ageYears,
             overnightHrv = overnightHrvByDate[date],
+            personalNeed = personalNeed,
         )
     }.toMap()
 }
@@ -193,6 +195,7 @@ fun calculateSleepScoreForDate(
     zone: ZoneId = ZoneId.systemDefault(),
     ageYears: Int? = null,
     overnightHrv: OvernightHrvInput? = null,
+    personalNeed: SleepNeedRange? = null,
 ): SleepScoreEstimate {
     val selectedSleep = dailySleepSummary(
         sessions = sessions,
@@ -218,6 +221,7 @@ fun calculateSleepScoreForDate(
         zone = zone,
         ageYears = ageYears,
         overnightHrv = overnightHrv,
+        personalNeed = personalNeed,
     )
 }
 
@@ -227,6 +231,7 @@ fun calculateSleepScore(
     zone: ZoneId = ZoneId.systemDefault(),
     ageYears: Int? = null,
     overnightHrv: OvernightHrvInput? = null,
+    personalNeed: SleepNeedRange? = null,
 ): SleepScoreEstimate {
     session ?: return SleepScoreEstimate.NoData
     val timeInBedMs = Duration.between(session.startTime, session.endTime)
@@ -256,7 +261,7 @@ fun calculateSleepScore(
     val hasExplicitAwakeStages = session.stages.any { it.stageType.isAwakeStage() }
     val hasStagedArchitecture = session.stages.any { it.stageType.isDeepOrRemStage() }
 
-    val target = sleepDurationTargetForAge(ageYears)
+    val target = sleepDurationTargetForAge(ageYears).withPersonalNeed(personalNeed)
     val durationPoints = durationPoints(sleepDurationMinutes / 60.0, target)
 
     val stagePercents = stagePercents(session, sleepDurationMs)
@@ -487,7 +492,7 @@ private fun SleepData.sleepMidpointMinute(zone: ZoneId): Int {
     return localTime.hour * 60 + localTime.minute
 }
 
-private fun circularMinuteDifference(first: Int, second: Int): Int {
+internal fun circularMinuteDifference(first: Int, second: Int): Int {
     val difference = abs(first - second)
     return minOf(difference, MinutesPerDay - difference)
 }
@@ -512,7 +517,7 @@ private fun SleepStage.overlapMs(windowStart: Instant, windowEnd: Instant): Long
     return Duration.between(overlapStart, overlapEnd).toMillis().coerceAtLeast(0L)
 }
 
-private fun Int.isSleepStage(): Boolean = when (this) {
+internal fun Int.isSleepStage(): Boolean = when (this) {
     SleepStage.STAGE_SLEEPING,
     SleepStage.STAGE_LIGHT,
     SleepStage.STAGE_DEEP,
