@@ -82,11 +82,23 @@ object PpgBeats {
         return grid
     }
 
-    private fun bandPass(signal: DoubleArray): DoubleArray {
+    private fun bandPass(signal: DoubleArray, highCutHz: Double = HIGH_CUT_HZ): DoubleArray {
         val mean = signal.average()
         var x = DoubleArray(signal.size) { signal[it] - mean }
         x = zeroPhase(x, Biquad.highPass(LOW_CUT_HZ))
-        return zeroPhase(x, Biquad.lowPass(HIGH_CUT_HZ))
+        return zeroPhase(x, Biquad.lowPass(highCutHz))
+    }
+
+    /**
+     * The window on its 25 Hz grid (starting at the first sample), zero-phase band-passed from the beat
+     * detector's 0.5 Hz up to [highCutHz]; null on a gap over [MAX_GAP_MILLIS]. For [PulseWaveFeatures],
+     * which needs a higher cut-off than beat detection to keep the shape of a pulse.
+     */
+    internal fun conditioned(timesMillis: DoubleArray, values: DoubleArray, highCutHz: Double): DoubleArray? {
+        require(timesMillis.size == values.size)
+        if (timesMillis.size < 2) return null
+        val grid = resample(timesMillis, values) ?: return null
+        return bandPass(grid, highCutHz)
     }
 
     private fun zeroPhase(signal: DoubleArray, filter: Biquad): DoubleArray {
