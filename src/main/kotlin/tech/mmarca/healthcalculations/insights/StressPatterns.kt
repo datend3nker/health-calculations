@@ -57,7 +57,7 @@ data class StressPatterns(
 
 /**
  * Where in the day and the week the HRV-based stress curve (`daytimeStressCurve`) sits lower or
- * higher than usual, over the [windowDays] days ending on the newest date of [curves].
+ * higher than usual, over the [windowDays] days ending on the newest date of [curves] (a day with too few points still ends the window).
  *
  * - By hour: each day's points are grouped by local hour in [zone]; a day contributes its median
  *   for that hour, and the bucket is the median of those over the days.
@@ -78,11 +78,10 @@ fun stressPatterns(
     windowDays: Int = StressPatternDefaultWindowDays,
 ): StressPatterns? {
     val minimum = minDays.coerceAtLeast(1)
-    val newest = curves.filterValues { it.size >= StressPatternMinPointsPerDay }.keys.maxOrNull() ?: return null
+    val newest = curves.keys.maxOrNull() ?: return null
     val from = newest.minusDays((windowDays.coerceAtLeast(1) - 1).toLong())
-    val days = curves.filter { (date, points) ->
-        date >= from && date <= newest && points.size >= StressPatternMinPointsPerDay
-    }
+    val days = curves.mapValues { (_, points) -> points.filter { it.percentFromBaseline.isFinite() } }
+        .filter { (date, points) -> date >= from && points.size >= StressPatternMinPointsPerDay }
     val dayMedians = days.mapValues { (_, points) -> points.map { it.percentFromBaseline }.medianOrNull() }
         .mapNotNull { (date, median) -> median?.let { date to it } }
         .toMap()
@@ -129,7 +128,7 @@ const val StressAfterShortSleepMinDaysPerSide: Int = 4
 /**
  * Compares the median stress on days whose sleep ([sleepMinutesByDate], for example
  * `totalSleepMinutesByDate`, keyed by the date the sleep ends on) was below [needMinutes] with
- * the days at or above it. [stressByDay] is each day's median percent from baseline. Days
+ * the days at or above it. Sleep must be finite and not negative. [stressByDay] is each day's median percent from baseline. Days
  * without both values are left out. Returns null with fewer than [minDaysPerSide] days on
  * either side. No significance is claimed; the result is an association.
  */
@@ -141,7 +140,9 @@ fun stressAfterShortSleep(
 ): StressAfterShortSleep? {
     if (!(needMinutes > 0.0)) return null
     val (short, other) = stressByDay.entries
-        .filter { it.value.isFinite() && sleepMinutesByDate[it.key] != null }
+        .filter { entry ->
+            entry.value.isFinite() && sleepMinutesByDate[entry.key]?.let { it.isFinite() && it >= 0.0 } == true
+        }
         .partition { sleepMinutesByDate.getValue(it.key) < needMinutes }
     val minimum = minDaysPerSide.coerceAtLeast(1)
     if (short.size < minimum || other.size < minimum) return null

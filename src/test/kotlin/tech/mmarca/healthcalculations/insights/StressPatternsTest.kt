@@ -71,4 +71,27 @@ class StressPatternsTest {
         assertNull(stressAfterShortSleep(stress, sleep, 0.0))
         assertNull(stressAfterShortSleep(stress, sleep.mapValues { 480.0 }, 420.0))
     }
+
+    @Test
+    fun newestEmptyDayEndsTheWindow() {
+        val c = curves(4) { d -> day(d, 9 to 0.0, 10 to 0.0, 11 to 0.0) }.mapKeys { it.key.minusDays(31) } +
+            mapOf(end to emptyList())
+        assertNull(stressPatterns(c, zone))
+    }
+
+    @Test
+    fun nonFinitePointsDoNotCount() {
+        val c = curves(5) { d -> day(d, 9 to Double.NaN, 10 to Double.NaN, 11 to Double.NaN) }
+        assertNull(stressPatterns(c, zone))
+    }
+
+    @Test
+    fun invalidSleepMinutesAreLeftOut() {
+        val dates = (0 until 8).map { end.minusDays(it.toLong()) }
+        val stress = dates.associateWith { 0.0 }
+        val sleep = dates.mapIndexed { i, d -> d to if (i < 4) 300.0 else Double.NaN }.toMap()
+        assertNull(stressAfterShortSleep(stress, sleep, 420.0))
+        assertNull(stressAfterShortSleep(stress, dates.associateWith { -5.0 }, 420.0))
+        assertNull(stressAfterShortSleep(stress, dates.associateWith { Double.POSITIVE_INFINITY }, 420.0))
+    }
 }
