@@ -58,6 +58,8 @@ enum class StressItemTemplate {
     COVERAGE_HRV_SINGLE_POINT,
     COVERAGE_HRV_AVERAGE_ONLY,
     COVERAGE_HRV_NONE,
+    COVERAGE_DAYTIME_HRV_POINTS,
+    COVERAGE_DAYTIME_HRV_NO_BASELINE,
 
     // Caveats.
     CAVEAT_NOT_MENTAL_STRESS,
@@ -67,6 +69,7 @@ enum class StressItemTemplate {
     CAVEAT_WORKOUT_INFLUENCE,
     CAVEAT_LOW_CONFIDENCE,
     CAVEAT_SPARSE_HRV,
+    CAVEAT_SPARSE_DAYTIME_HRV,
 }
 
 /** One structured entry of the estimate's factor/coverage/caveat lists. */
@@ -130,7 +133,7 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
     val factorItems = mutableListOf<StressListItem>()
     val (dataCoverage, coverageItems) = stressDataCoverage(data)
 
-    val hrvPercent = hrvPercentFromBaseline(data)
+    val hrvPercent = if (hasDaytimeHrv(data)) daytimeHrvPercentFromBaseline(data) else hrvPercentFromBaseline(data)
     if (hrvPercent != null) {
         signalCount += 1
         rawScore += when {
@@ -319,12 +322,14 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
     val score = rawScore.coerceIn(0, 100)
     val level = stressLevelForScore(score)
     val label = stressLabel(level)
-    val sparseHrv = data.hrvRmssdMs != null && data.hrvSampleCount == 1
+    val daytime = hasDaytimeHrv(data)
+    val sparseHrv = !daytime && data.hrvRmssdMs != null && data.hrvSampleCount == 1
+    val sparseDaytimeHrv = daytime && data.daytimeHrvSampleCount < MinimumDaytimeWindowsForConfidence
     val confidence = stressConfidence(
         signalCount = signalCount,
         contextSignalCount = contextSignalCount,
         hasWorkoutInfluence = hasWorkoutInfluence,
-        sparseHrv = sparseHrv,
+        sparseHrv = sparseHrv || sparseDaytimeHrv,
     )
     val summary = when (level) {
         PhysiologicalStressLevel.RESTING -> "Signals look restful right now."
@@ -351,6 +356,9 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
         if (sparseHrv) {
             add("Only one HRV point is available for this day, so HRV context is thin.")
         }
+        if (sparseDaytimeHrv) {
+            add("Only a few daytime HRV windows are available for this day, so HRV context is thin.")
+        }
     }
     val caveatItems = buildList {
         addAll(defaultStressCaveatItems())
@@ -362,6 +370,9 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
         }
         if (sparseHrv) {
             add(StressListItem(StressItemTemplate.CAVEAT_SPARSE_HRV))
+        }
+        if (sparseDaytimeHrv) {
+            add(StressListItem(StressItemTemplate.CAVEAT_SPARSE_DAYTIME_HRV))
         }
     }
 
@@ -384,6 +395,28 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
         coverageItems = coverageItems,
         caveatItems = caveatItems,
     )
+}
+
+/**
+ * The fewest daytime windows a day's HRV stands on without the thin-context
+ * caveat and the confidence cap. App heuristic, no published source.
+ */
+private const val MinimumDaytimeWindowsForConfidence = 3
+
+/** True when the day carries daytime HRV windows; the night scalar is then not read for stress. */
+private fun hasDaytimeHrv(data: DaySignals): Boolean =
+    data.daytimeHrvRmssdMs != null || data.daytimeHrvSampleCount > 0
+
+/**
+ * The daytime value against the daytime baseline. Without that baseline it is
+ * null: daytime values are never held against the night baseline, which sits
+ * higher.
+ */
+private fun daytimeHrvPercentFromBaseline(data: DaySignals): Int? {
+    val hrv = data.daytimeHrvRmssdMs ?: return null
+    val baseline = data.daytimeHrvBaselineRmssdMs ?: return null
+    if (DaySignal.HRV !in data.loadedMetrics || hrv <= 0.0 || baseline <= 0.0) return null
+    return ((hrv - baseline) / baseline * 100.0).roundToInt()
 }
 
 private fun hrvPercentFromBaseline(data: DaySignals): Int? {
@@ -490,7 +523,16 @@ private fun stressDataCoverage(data: DaySignals): Pair<List<String>, List<Stress
             items += StressListItem(StressItemTemplate.COVERAGE_HR_NONE)
         }
     }
-    if (DaySignal.HRV in data.loadedMetrics) {
+    if (DaySignal.HRV in data.loadedMetrics && hasDaytimeHrv(data)) {
+        val count = data.daytimeHrvSampleCount.toDouble()
+        if (data.daytimeHrvBaselineRmssdMs != null) {
+            coverage += "HRV used ${data.daytimeHrvSampleCount} daytime windows, held against your daytime baseline."
+            items += StressListItem(StressItemTemplate.COVERAGE_DAYTIME_HRV_POINTS, listOf(count))
+        } else {
+            coverage += "HRV used ${data.daytimeHrvSampleCount} daytime windows, but there is no daytime baseline yet, so they were not scored."
+            items += StressListItem(StressItemTemplate.COVERAGE_DAYTIME_HRV_NO_BASELINE, listOf(count))
+        }
+    } else if (DaySignal.HRV in data.loadedMetrics) {
         if (data.hrvSampleCount > 1) {
             coverage += "HRV used ${data.hrvSampleCount} RMSSD points " +
                 sampleWindowText(data.hrvSampleStartTime, data.hrvSampleEndTime) +

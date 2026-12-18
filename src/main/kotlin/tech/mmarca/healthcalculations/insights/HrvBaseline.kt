@@ -9,6 +9,7 @@ import tech.mmarca.healthcalculations.model.HrvSample
 import tech.mmarca.healthcalculations.model.SleepData
 import tech.mmarca.healthcalculations.model.mergeSleepSessions
 import tech.mmarca.healthcalculations.model.sleepDurationMsFromStages
+import tech.mmarca.healthcalculations.stats.medianOrNull
 import tech.mmarca.healthcalculations.stats.timeBucketedAverageOrNull
 
 /**
@@ -127,4 +128,56 @@ internal fun nightsRmssd(
             date to NightRmssd(night, rmssd)
         }
         .toMap()
+}
+
+/** Days of daytime values a daytime baseline looks back over. App heuristic, no published source. */
+const val DaytimeBaselineWindowDays = 28
+
+/**
+ * The fewest days with a daytime value a daytime baseline is given for. App
+ * heuristic, no published source; the night baseline's own minimum is
+ * [MinimumBaselineNights].
+ */
+const val MinimumDaytimeBaselineDays = 7
+
+/**
+ * The fewest daytime windows a day's value is taken from; a day with fewer is
+ * left out of the baseline. App heuristic, no published source.
+ */
+const val MinimumDaytimeWindowsPerDay = 3
+
+/**
+ * Each day's daytime rMSSD, the median of the day's positive readings that lie
+ * outside every sleep session, by the local date of the reading. A reading is
+ * night when it lies inside a session of [sessions] (its ends included), else
+ * day. Days with fewer than [MinimumDaytimeWindowsPerDay] readings are left
+ * out. Kept apart from [nightRmssdByDate]: the two are different measures and
+ * must not be held against each other's baseline. [hrvSamples] are expected to
+ * be short windows taken while the wearer was still; this function does not
+ * check that.
+ */
+fun daytimeRmssdByDate(
+    sessions: List<SleepData>,
+    hrvSamples: List<HrvSample>,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Map<LocalDate, Double> =
+    hrvSamples
+        .filter { sample -> sample.rmssdMs > 0.0 && sessions.none { !sample.time.isBefore(it.startTime) && !sample.time.isAfter(it.endTime) } }
+        .groupBy { it.time.atZone(zone).toLocalDate() }
+        .filterValues { it.size >= MinimumDaytimeWindowsPerDay }
+        .mapValues { (_, day) -> day.map { it.rmssdMs }.medianOrNull()!! }
+
+/**
+ * The daytime baseline for [day]: the median of [dailyDaytimeRmssdMs] over the
+ * [DaytimeBaselineWindowDays] days before it ([day] itself left out). Null with
+ * fewer than [MinimumDaytimeBaselineDays] days with a value.
+ */
+fun daytimeRmssdBaseline(
+    dailyDaytimeRmssdMs: Map<LocalDate, Double>,
+    day: LocalDate,
+): Double? {
+    val from = day.minusDays(DaytimeBaselineWindowDays.toLong())
+    val values = dailyDaytimeRmssdMs.filter { (date, value) -> date >= from && date < day && value > 0.0 }.values
+    if (values.size < MinimumDaytimeBaselineDays) return null
+    return values.medianOrNull()
 }

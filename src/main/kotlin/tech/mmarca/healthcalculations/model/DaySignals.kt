@@ -40,6 +40,16 @@ data class DaySignals(
     val weeklyIntensityMinutes: DashboardWeeklyIntensityMinutes? = null,
     val workouts: List<ExerciseData> = emptyList(),
     val bodyEnergyTimeline: BodyEnergyTimeline? = null,
+    /**
+     * The day's rMSSD from short, still daytime windows (their median), apart from
+     * the night's [hrvRmssdMs]. Held against [daytimeHrvBaselineRmssdMs], never
+     * against [hrvBaselineRmssdMs], which is the night's.
+     */
+    val daytimeHrvRmssdMs: Double? = null,
+    /** The person's own daytime baseline, see `daytimeRmssdBaseline`. Null without one. */
+    val daytimeHrvBaselineRmssdMs: Double? = null,
+    /** How many daytime windows [daytimeHrvRmssdMs] rests on. */
+    val daytimeHrvSampleCount: Int = 0,
 )
 
 /** The signals of [DaySignals] whose presence is recorded, because their unread value looks like a reading. */

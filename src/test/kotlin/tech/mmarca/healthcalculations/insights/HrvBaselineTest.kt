@@ -104,6 +104,34 @@ class HrvBaselineTest {
         assertEquals(-1.0, even.standardDeviationsFromMean(50.0 * exp(-0.021 * ln(50.0)))!!, 1e-12)
     }
 
+    @Test
+    fun `daytime values leave out what lies inside a sleep session and take the median per day`() {
+        val night = session("n", "2026-11-09T22:00:00Z", "2026-11-10T06:00:00Z")
+        val samples = listOf(
+            sample("2026-11-09T23:00:00Z", 90.0), // inside the night
+            sample("2026-11-10T09:00:00Z", 30.0),
+            sample("2026-11-10T12:00:00Z", 40.0),
+            sample("2026-11-10T15:00:00Z", 100.0),
+            sample("2026-11-10T16:00:00Z", 0.0), // not positive
+            sample("2026-11-11T09:00:00Z", 50.0), // one window: too few
+        )
+
+        val byDate = daytimeRmssdByDate(listOf(night), samples, zone)
+
+        assertEquals(mapOf(LocalDate.parse("2026-11-10") to 40.0), byDate)
+    }
+
+    @Test
+    fun `daytime baseline is the median of the 28 days before, with a minimum of days`() {
+        val day = LocalDate.parse("2026-12-01")
+        val seven = (1..7).associate { day.minusDays(it.toLong()) to 30.0 + it }
+        assertEquals(34.0, daytimeRmssdBaseline(seven, day)!!, 1e-12)
+        assertNull(daytimeRmssdBaseline(seven.entries.take(6).associate { it.key to it.value }, day))
+
+        val old = seven + (day.minusDays(29) to 500.0) + (day to 500.0)
+        assertEquals(34.0, daytimeRmssdBaseline(old, day)!!, 1e-12)
+    }
+
     private fun session(id: String, start: String, end: String): SleepData {
         val from = Instant.parse(start)
         val to = Instant.parse(end)
