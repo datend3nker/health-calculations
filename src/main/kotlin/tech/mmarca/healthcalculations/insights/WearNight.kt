@@ -95,6 +95,7 @@ object WearNight {
                 SptWindowDetector.Source.ANGLE -> "the arm's movement"
                 SptWindowDetector.Source.HEART_RATE -> "the heart rate"
                 SptWindowDetector.Source.BOTH -> "the arm's movement and the heart rate"
+                SptWindowDetector.Source.SLEEP_WAKE -> "the minutes scored as sleep"
             }
             return "Recording behind this estimate: ${level.name.lowercase()}; movement in ${(movementShare * 100).roundToInt()}% " +
                 "of the minutes, $pulse; the night was found from $found."
