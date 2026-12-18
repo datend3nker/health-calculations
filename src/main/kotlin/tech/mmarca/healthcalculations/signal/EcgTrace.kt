@@ -35,7 +35,8 @@ object EcgTrace {
     /**
      * [millivolts] for showing: the slow drift of the electrodes' contact taken off (each sample less
      * the mean of the [BASELINE_SECONDS] around it) and the gain set so a typical beat, the median of
-     * each second's largest swing, is [BEAT_MILLIVOLTS] tall. A [kept] trace is scaled by its
+     * each second's largest swing over the seconds that have one, is [BEAT_MILLIVOLTS] tall. A trace
+     * with no second swinging [MIN_BEAT_MILLIVOLTS] comes back flat. A [kept] trace is scaled by its
      * 99.9th percentile, which a drift or a start-up swing sets, and the beats then draw tiny.
      */
     fun flattened(millivolts: FloatArray, sampleRateHz: Int): FloatArray {
@@ -59,12 +60,17 @@ object EcgTrace {
             // A second with no sample at all says nothing about a beat's height: it is left out, not counted as flat.
             (from until minOf(from + sampleRateHz, n)).filter { !flat[it].isNaN() }.maxOfOrNull { abs(flat[it]) }
         }
-        val beat = swings.medianOrNull()?.toFloat() ?: 0f
-        if (beat <= 0f) return flat
+        // A flat second leaves only the float error of its baseline. It says nothing about a beat's height
+        // either: counted, it would pull the median down and a gain would blow that error up to a beat.
+        val beat = swings.filter { it >= MIN_BEAT_MILLIVOLTS }.medianOrNull()?.toFloat()
+            ?: return FloatArray(n) { if (flat[it].isNaN()) Float.NaN else 0f }
         val gain = BEAT_MILLIVOLTS / beat
         return FloatArray(n) { flat[it] * gain }
     }
 
     private const val BASELINE_SECONDS = 0.8f
     private const val BEAT_MILLIVOLTS = 1.2f
+
+    /** A second's swing under a microvolt is no beat. */
+    private const val MIN_BEAT_MILLIVOLTS = 0.001f
 }

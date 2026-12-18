@@ -229,7 +229,7 @@ class StressTrackingTest {
         assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_HRV_NONE })
     }
 
-    private fun daytime(count: Int, rmssd: Double = 36.0, baseline: Double? = 40.0) = DaySignals(
+    private fun daytime(count: Int, rmssd: Double? = 36.0, baseline: Double? = 40.0) = DaySignals(
         hrvRmssdMs = 60.0,
         hrvBaselineRmssdMs = 60.0,
         daytimeHrvRmssdMs = rmssd,
@@ -254,6 +254,18 @@ class StressTrackingTest {
 
         assertEquals(null, estimate.hrvPercentFromBaseline)
         assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_DAYTIME_HRV_NO_BASELINE })
+    }
+
+    @Test
+    fun aWindowCountWithoutADaytimeRmssdFallsBackToTheNightPath() {
+        val estimate = calculatePhysiologicalStress(daytime(count = 2, rmssd = null))
+
+        assertEquals(0, estimate.hrvPercentFromBaseline)
+        assertTrue(estimate.coverageItems.none {
+            it.template == StressItemTemplate.COVERAGE_DAYTIME_HRV_POINTS ||
+                it.template == StressItemTemplate.COVERAGE_DAYTIME_HRV_NO_BASELINE
+        })
+        assertTrue(estimate.caveatItems.none { it.template == StressItemTemplate.CAVEAT_SPARSE_DAYTIME_HRV })
     }
 
     @Test
