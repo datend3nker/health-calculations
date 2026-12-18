@@ -229,6 +229,55 @@ class StressTrackingTest {
         assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_HRV_NONE })
     }
 
+    private fun daytime(count: Int, rmssd: Double = 36.0, baseline: Double? = 40.0) = DaySignals(
+        hrvRmssdMs = 60.0,
+        hrvBaselineRmssdMs = 60.0,
+        daytimeHrvRmssdMs = rmssd,
+        daytimeHrvBaselineRmssdMs = baseline,
+        daytimeHrvSampleCount = count,
+        loadedMetrics = setOf(DaySignal.HRV),
+    )
+
+    @Test
+    fun daytimeWindowsAreHeldAgainstTheDaytimeBaseline() {
+        val estimate = calculatePhysiologicalStress(daytime(count = 5))
+
+        assertEquals(-10, estimate.hrvPercentFromBaseline)
+        assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_DAYTIME_HRV_POINTS })
+        assertTrue(estimate.caveatItems.none { it.template == StressItemTemplate.CAVEAT_SPARSE_HRV })
+        assertTrue(estimate.caveatItems.none { it.template == StressItemTemplate.CAVEAT_SPARSE_DAYTIME_HRV })
+    }
+
+    @Test
+    fun daytimeWindowsAreNeverHeldAgainstTheNightBaseline() {
+        val estimate = calculatePhysiologicalStress(daytime(count = 5, baseline = null))
+
+        assertEquals(null, estimate.hrvPercentFromBaseline)
+        assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_DAYTIME_HRV_NO_BASELINE })
+    }
+
+    @Test
+    fun fewDaytimeWindowsReplaceTheSparseCaveatAndMoreWindowsRaiseConfidence() {
+        val rest = DaySignals(
+            avgHeartRateBpm = 70,
+            heartRateSampleCount = 10,
+            restingHeartRateBpm = 60,
+            restingHeartRateBaselineBpm = 60,
+            loadedMetrics = setOf(DaySignal.HRV, DaySignal.AVG_HEART_RATE, DaySignal.RESTING_HEART_RATE),
+        )
+        val few = calculatePhysiologicalStress(
+            rest.copy(daytimeHrvRmssdMs = 40.0, daytimeHrvBaselineRmssdMs = 40.0, daytimeHrvSampleCount = 1),
+        )
+        val many = calculatePhysiologicalStress(
+            rest.copy(daytimeHrvRmssdMs = 40.0, daytimeHrvBaselineRmssdMs = 40.0, daytimeHrvSampleCount = 6),
+        )
+
+        assertTrue(few.caveatItems.any { it.template == StressItemTemplate.CAVEAT_SPARSE_DAYTIME_HRV })
+        assertTrue(few.caveatItems.none { it.template == StressItemTemplate.CAVEAT_SPARSE_HRV })
+        assertEquals(PhysiologicalStressConfidence.MEDIUM, few.confidence)
+        assertEquals(PhysiologicalStressConfidence.HIGH, many.confidence)
+    }
+
     private fun workout(): ExerciseData {
         val start = Instant.parse("2026-06-10T07:00:00Z")
         val end = start.plus(Duration.ofMinutes(35))
