@@ -38,16 +38,45 @@ class WearNapsTest {
 
         assertEquals(1, naps.size)
         val nap = naps.single()
-        // The pulse starts to fall at 10:00, the median needs a few minutes of it.
+        // The pulse starts to fall at 10:00, the median needs a few minutes of it. The model's features look a few
+        // minutes ahead (the next burst of movement, an 11-minute smoothing), so it calls the last minutes before
+        // the walk wake a little early.
         assertTrue("onset ${nap.onset}", nap.onset in morning.plusSeconds(120 * 60L)..morning.plusSeconds(130 * 60L))
-        assertTrue("end ${nap.end}", nap.end in morning.plusSeconds(160 * 60L)..morning.plusSeconds(168 * 60L))
+        assertTrue("end ${nap.end}", nap.end in morning.plusSeconds(150 * 60L)..morning.plusSeconds(168 * 60L))
         assertTrue(nap.session.sleepMinutes in 30..45)
+    }
+
+    /** A moving arm: counts from 3 to 9 a minute, which the scorer rated wake whatever the pulse did. */
+    private fun restless(index: Int, time: java.time.Instant, bpm: Float) =
+        WearSleepFixtures.worn(time, movement = 3f + (index * 5) % 7, heartRate = bpm + (index * 7) % 3 * 0.4f, sdG = 0.025f, zAngleDelta = 1f)
+
+    @Test
+    fun `a restless nap with a moving arm and a low pulse is found`() {
+        val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 60) { i, t -> restless(i, t, 50f) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(300 * 60L), 120) { i, t -> awake(i, t) }
+
+        val naps = WearNaps.ofDay(rows, date, offset)
+
+        assertEquals(1, naps.size)
+        assertTrue(naps.single().session.sleepMinutes >= 20)
+    }
+
+    @Test
+    fun `sitting with a moving arm and a normal pulse is not a nap`() {
+        val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 60) { i, t -> restless(i, t, 72f) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(300 * 60L), 120) { i, t -> awake(i, t) }
+
+        assertEquals(emptyList<WearNap>(), WearNaps.ofDay(rows, date, offset))
     }
 
     @Test
     fun `the same minutes give the same nap identity as the day fills in`() {
         val full = day(240) { i, t -> awake(i, t) }
-        val early = full.filter { it.time < morning.plusSeconds(200 * 60L) }
+        // The trees look ahead (time to the next movement burst), so the onset only holds once the day has gone on
+        // for a while after the nap.
+        val early = full.filter { it.time < morning.plusSeconds(240 * 60L) }
 
         assertEquals(WearNaps.ofDay(full, date, offset).single().onset, WearNaps.ofDay(early, date, offset).single().onset)
     }

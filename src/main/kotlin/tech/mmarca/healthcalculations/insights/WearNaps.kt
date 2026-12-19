@@ -16,8 +16,14 @@ data class WearNap(val session: EstimatedSleepSession) {
  * night is estimated from. Pure and deterministic.
  *
  * A nap is a run of minutes that are all of: worn, scored as sleep by
- * [SleepWakeScorer] (still arm, quiet pulse), and with a 5-minute median
- * heart rate clearly below the wearer's waking level. The waking level is
+ * [SleepWakeModel] (the trees the nights use, without a night window: a nap
+ * has none), and with a 5-minute median heart rate clearly below the wearer's
+ * waking level. The model replaced the Cole-Kripke [SleepWakeScorer] here as
+ * it did for the nights: the scorer reads a continuously moving arm as wake,
+ * so a restless nap with a low pulse found no sleep minute at all, while the
+ * trees (trained on polysomnography) take the movement together with the pulse
+ * and the minutes around it. The pulse drop below the waking level stays the
+ * guard against sitting with a moving arm on the sofa. The waking level is
  * the lower quarter ([Config.levelQuantile]) of the heart rate over the worn
  * minutes between 06:00 and 22:00 outside the night sessions. The median
  * was used first: after a busy day it was so high that resting on a sofa
@@ -67,7 +73,6 @@ object WearNaps {
         /** How far the onset may move back over still minutes with the pulse under the waking level. */
         val onsetLookbackMinutes: Int = 15,
         val onsetLookbackDropBpm: Float = 3f,
-        val scorer: SleepWakeScorer.Config = SleepWakeScorer.Config(),
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
     )
 
@@ -144,7 +149,7 @@ object WearNaps {
         }
         val (baselineOrNull, baselineMinutes) = wakingLevel(grid, wear, inNight, config)
         val baseline = baselineOrNull ?: return Report(null, baselineMinutes, emptyList())
-        val labels = SleepWakeScorer.score(grid, wear, config.scorer)
+        val labels = SleepWakeModel.labels(grid, wear, null)
         val rate = FloatArray(grid.size) { if (wear.isWorn(it)) grid.heartRate[it] else Float.NaN }
         val smooth = SptWindowDetector.rollingMedian(rate, config.heartRateMedianHalf)
         val hasNight = nights.isNotEmpty()
@@ -173,7 +178,7 @@ object WearNaps {
     }
 
     /**
-     * The scorer's rescoring calls the first minutes after wakefulness wake,
+     * The model's smoothing calls the first minutes after wakefulness wake,
      * and the pulse needs minutes to fall: both put the onset late. Walk it
      * back over still, worn minutes whose pulse is already under the waking
      * level, and score them as sleep.
