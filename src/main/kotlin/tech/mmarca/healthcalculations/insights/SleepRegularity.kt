@@ -53,7 +53,7 @@ fun sleepRegularityIndex(
 ): SleepRegularityIndex? {
     val dates = (0 until windowNights.coerceAtLeast(1)).map { endDate.minusDays(it.toLong()) }.reversed()
     val withNight = dates.filter { dailySleepSummary(sessions, it, sleepWindow, zone) != null }.toSet()
-    val intervals = sessions.flatMap { it.asleepIntervals() }
+    val asleep = AsleepIntervals(sessions.flatMap { it.asleepIntervals() })
     var agree = 0L
     var total = 0L
     var pairs = 0
@@ -62,7 +62,7 @@ fun sleepRegularityIndex(
         val start = sleepRangeStartFor(date, sleepWindow).atZone(zone).toInstant()
         for (minute in 0 until MinutesPerDay) {
             val t = start.plus(Duration.ofMinutes(minute.toLong()))
-            if (intervals.isAsleepAt(t) == intervals.isAsleepAt(t.plus(Duration.ofHours(24)))) agree++
+            if (asleep.isAsleepAt(t) == asleep.isAsleepAt(t.plus(Duration.ofHours(24)))) agree++
             total++
         }
         pairs++
@@ -124,5 +124,40 @@ private fun SleepData.asleepIntervals(): List<Pair<Instant, Instant>> {
     return stages.filter { it.stageType.isSleepStage() }.map { it.startTime to it.endTime }
 }
 
-private fun List<Pair<Instant, Instant>>.isAsleepAt(t: Instant): Boolean =
-    any { (start, end) -> !t.isBefore(start) && t.isBefore(end) }
+/**
+ * The asleep intervals sorted and merged once, so a lookup is a binary search instead of a scan of
+ * every interval: the index asks twice per minute of every compared day, which on a scan was
+ * hundreds of millions of comparisons for a few weeks of staged nights. Each interval is
+ * [start, end), and intervals that overlap or touch count as one, so the answer is the same.
+ */
+private class AsleepIntervals(intervals: List<Pair<Instant, Instant>>) {
+    private val starts: List<Instant>
+    private val ends: List<Instant>
+
+    init {
+        val startList = ArrayList<Instant>()
+        val endList = ArrayList<Instant>()
+        for ((start, end) in intervals.filter { it.first.isBefore(it.second) }.sortedBy { it.first }) {
+            if (endList.isNotEmpty() && !start.isAfter(endList.last())) {
+                if (end.isAfter(endList.last())) endList[endList.lastIndex] = end
+            } else {
+                startList += start
+                endList += end
+            }
+        }
+        starts = startList
+        ends = endList
+    }
+
+    fun isAsleepAt(t: Instant): Boolean {
+        // The last merged interval that starts at or before t, if t is before its end.
+        var low = 0
+        var high = starts.size - 1
+        var found = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (starts[mid].isAfter(t)) high = mid - 1 else { found = mid; low = mid + 1 }
+        }
+        return found >= 0 && t.isBefore(ends[found])
+    }
+}
