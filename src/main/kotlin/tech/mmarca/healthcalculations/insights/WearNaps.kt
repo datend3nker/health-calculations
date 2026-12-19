@@ -208,7 +208,7 @@ object WearNaps {
             val widened = earlier(grid, wear, smooth, baseline, labels, run, config)
             val nap = napOf(grid, labels, widened, config) ?: return@mapNotNull null
             val daytime = isDaytime(grid, run.first, config)
-            val deepShare = widened.count { !smooth[it].isNaN() && smooth[it] <= baseline - drop(baseline, daytime, config) }
+            val deepShare = widened.count { !smooth[it].isNaN() && smooth[it] <= baseline - drop(baseline, isDaytime(grid, it, config), config) }
                 .toFloat() / (widened.last - widened.first + 1)
             if (deepShare < config.minDeepShare) return@mapNotNull null
             val pulses = widened.map { smooth[it] }.filter { !it.isNaN() }.sorted()
