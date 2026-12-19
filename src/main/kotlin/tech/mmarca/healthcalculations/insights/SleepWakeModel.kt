@@ -63,7 +63,15 @@ object SleepWakeModel {
      * them. [window] feeds the features that place a minute in the night.
      */
     fun labels(grid: WearMinuteGrid, wear: WearStates, window: SptWindowDetector.SptWindow?): CharArray {
-        val wake = smooth(wakeProbabilities(SleepWakeFeatures.of(grid, window)))
+        return labels(grid, wear, smoothedWake(grid, window))
+    }
+
+    /** The smoothed wake probability of every grid minute, 0 to 1; what [labels] thresholds. */
+    fun smoothedWake(grid: WearMinuteGrid, window: SptWindowDetector.SptWindow?): FloatArray =
+        smooth(wakeProbabilities(SleepWakeFeatures.of(grid, window)))
+
+    /** [labels] from a [wake] series [smoothedWake] gave, for a caller that wants the probabilities too. */
+    fun labels(grid: WearMinuteGrid, wear: WearStates, wake: FloatArray): CharArray {
         return CharArray(grid.size) { index ->
             when {
                 !wear.isWorn(index) || !grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody ->

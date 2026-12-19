@@ -16,8 +16,14 @@ data class WearNap(val session: EstimatedSleepSession) {
  * night is estimated from. Pure and deterministic.
  *
  * A nap is a run of minutes that are all of: worn, scored as sleep by
- * [SleepWakeScorer] (still arm, quiet pulse), and with a 5-minute median
- * heart rate clearly below the wearer's waking level. The waking level is
+ * [SleepWakeModel] (the trees the nights use, without a night window: a nap
+ * has none), and with a 5-minute median heart rate clearly below the wearer's
+ * waking level. The model replaced the Cole-Kripke [SleepWakeScorer] here as
+ * it did for the nights: the scorer reads a continuously moving arm as wake,
+ * so a restless nap with a low pulse found no sleep minute at all, while the
+ * trees (trained on polysomnography) take the movement together with the pulse
+ * and the minutes around it. The pulse drop below the waking level stays the
+ * guard against sitting with a moving arm on the sofa. The waking level is
  * the lower quarter ([Config.levelQuantile]) of the heart rate over the worn
  * minutes between 06:00 and 22:00 outside the night sessions. The median
  * was used first: after a busy day it was so high that resting on a sofa
@@ -31,6 +37,10 @@ data class WearNap(val session: EstimatedSleepSession) {
  * lasts at most [Config.maxNapMinutes]; a longer one is a night the night
  * estimator has not found yet. Short gaps join two runs. A run within
  * [Config.nightGuardMinutes] of a night session is part of that night.
+ * The model alone does not tell sleep from sitting still at a desk (it was as sure of sleep for both), so
+ * every candidate carries its evidence ([NapReason]: the share of minutes with the pulse under the required
+ * drop, the model's wake probability, movement and angle). A candidate is unconfirmed until the wearer
+ * answers; [resolve] applies the answers. [Config.minDeepShare] can drop the weak ones, off by default.
  * Between 22:00 and 06:00 a run counts only when a night session exists
  * in the minutes, with the smaller drop of [Config.nightDropBpm], so the
  * first hours of a night nobody estimated yet are not written as a nap.
@@ -67,7 +77,15 @@ object WearNaps {
         /** How far the onset may move back over still minutes with the pulse under the waking level. */
         val onsetLookbackMinutes: Int = 15,
         val onsetLookbackDropBpm: Float = 3f,
-        val scorer: SleepWakeScorer.Config = SleepWakeScorer.Config(),
+        /**
+         * The share of a nap's minutes whose pulse is at least the required drop under the waking level. Sleep
+         * holds the pulse down; sitting still at a desk dips under the line now and then and comes back, so
+         * only about half of its minutes are under it. Off by default (0): the share is handed back on every
+         * candidate as [NapReason.deepShare], evidence the app weighs with the wearer's answer, and a bus nap
+         * must not be lost to a threshold. On the three episodes seen the share was 1.0 for a real nap and
+         * 0.44 and 0.52 for two evenings at a desk; 0.7 would separate those, three episodes are not a validation.
+         */
+        val minDeepShare: Float = 0f,
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
     )
 
@@ -118,7 +136,42 @@ object WearNaps {
         val meanMovement: Float,
         /** Minutes the onset moved back over still minutes with a low pulse. */
         val onsetLookbackMinutes: Int,
-    )
+        /** The share of the nap's minutes whose pulse was at least [requiredDrop] under the waking level, 0 to 1. */
+        val deepShare: Float,
+        /** Quartiles of the model's smoothed wake probability over the nap, [low, median, high]. */
+        val wakeProbability: List<Float>,
+        /** The share of the nap's minutes with a wake probability under 0.5, 0 to 1. */
+        val sleepVoteShare: Float,
+        /** Mean drop of the smoothed pulse under the waking level, in beats per minute. */
+        val meanPulseDrop: Float,
+        /** Mean change of the arm's z-angle per minute, degrees, or null when no minute had one. */
+        val meanAngleChange: Float?,
+        /**
+         * The intervals the wearer answered "yes" to, which this candidate overlaps. Confirmation is bound to them:
+         * a candidate is [confirmed] only where they cover it, so a span a re-estimate widened or bridged beyond what
+         * was answered stays unconfirmed and is asked on its own.
+         */
+        val yesIntervals: List<NapAnswer> = emptyList(),
+    ) {
+        /**
+         * Whether the answered intervals cover the candidate's span, give or take [ConfirmTolerance]: a
+         * re-estimate moves an onset or end by a few minutes, a bridged or widened span does not count as answered.
+         */
+        val confirmed: Boolean
+            get() {
+                val from = nap.onset
+                val to = nap.end
+                var coveredUpTo = from
+                var uncovered = 0L
+                for (y in yesIntervals.sortedBy { it.from }) {
+                    if (!y.to.isAfter(coveredUpTo)) continue
+                    if (y.from.isAfter(coveredUpTo)) uncovered += minOf(y.from, to).epochSecond - coveredUpTo.epochSecond
+                    coveredUpTo = maxOf(coveredUpTo, minOf(y.to, to))
+                }
+                if (coveredUpTo.isBefore(to)) uncovered += to.epochSecond - coveredUpTo.epochSecond
+                return yesIntervals.isNotEmpty() && uncovered <= ConfirmTolerance.seconds
+            }
+    }
 
     /** The waking level and the naps with their reasons. [wakingLevel] is null when too few minutes made one. */
     data class Report(
@@ -127,6 +180,57 @@ object WearNaps {
         val baselineMinutes: Int,
         val naps: List<NapReason>,
     )
+
+    /** How much of a candidate's span may lie outside the answered intervals and still count as answered. */
+    val ConfirmTolerance: java.time.Duration = java.time.Duration.ofMinutes(5)
+
+    /** The wearer's answer to "did you sleep from [from] to [to]". */
+    data class NapAnswer(val from: Instant, val to: Instant, val slept: Boolean)
+
+    private fun overlaps(a: Instant, b: Instant, c: Instant, d: Instant) = a.isBefore(d) && c.isBefore(b)
+
+    /**
+     * The candidates after the wearer's [answers]. A candidate that overlaps a "no" is dropped (a "no" always wins,
+     * also over an earlier "yes"). The "yes" answers it overlaps are added to its [NapReason.yesIntervals]; it is
+     * [NapReason.confirmed] only where they cover it, so re-applying an answer to a span that has since been widened
+     * does not confirm the widened part. One nobody answered stays unconfirmed (the app writes only confirmed ones).
+     * Overlap, not the onset, is what matches: a re-estimate moves a nap's onset by a few minutes.
+     */
+    fun resolve(candidates: List<NapReason>, answers: List<NapAnswer>): List<NapReason> = candidates.mapNotNull { candidate ->
+        val hits = answers.filter { overlaps(it.from, it.to, candidate.nap.onset, candidate.nap.end) }
+        when {
+            hits.any { !it.slept } -> null
+            hits.isNotEmpty() -> candidate.copy(yesIntervals = (candidate.yesIntervals + hits).distinct())
+            else -> candidate
+        }
+    }
+
+    /**
+     * The candidates the app keeps after a re-estimate: a [fresh] one replaces the [known] ones it overlaps (the onset
+     * may have moved, or the evidence changed) and inherits their answered intervals but not their confirmation: it
+     * is [NapReason.confirmed] only where those intervals cover it, so a confirmed candidate bridged with an
+     * unanswered one stays unconfirmed. A known one that [fresh] no longer holds stays (the estimate needs the day
+     * around a nap, so a shorter or later input can lose it; the app expires it). A fresh one nothing overlaps is new.
+     * Sorted by onset. The app should call [update], which also applies the answers to the whole list.
+     */
+    fun merge(known: List<NapReason>, fresh: List<NapReason>): List<NapReason> {
+        val kept = known.filter { old -> fresh.none { overlaps(old.nap.onset, old.nap.end, it.nap.onset, it.nap.end) } }
+        val replaced = fresh.map { new ->
+            val inherited = known.filter { overlaps(it.nap.onset, it.nap.end, new.nap.onset, new.nap.end) }.flatMap { it.yesIntervals }
+            new.copy(yesIntervals = (new.yesIntervals + inherited).distinct())
+        }
+        return (kept + replaced).sortedBy { it.nap.onset }
+    }
+
+    /**
+     * The one entry point for the app after each estimate: [merge] [known] with [fresh], then [resolve] over the
+     * complete list with every [answers] the wearer has given. A "no" therefore removes an overlapping known
+     * candidate too, and a "yes" stays bound to the interval answered.
+     */
+    fun update(known: List<NapReason>, fresh: List<NapReason>, answers: List<NapAnswer>): List<NapReason> =
+        resolve(merge(known, fresh), answers)
+
+    private fun List<Float>.quantile(q: Float): Float = this[((size - 1) * q).toInt()]
 
     /** The one calculation behind [detect]: the same naps, each with the numbers that decided it. */
     fun detectWithReasons(minutes: List<WearSleepMinute>, nights: List<EstimatedSleepSession>, config: Config = Config()): Report {
@@ -144,7 +248,8 @@ object WearNaps {
         }
         val (baselineOrNull, baselineMinutes) = wakingLevel(grid, wear, inNight, config)
         val baseline = baselineOrNull ?: return Report(null, baselineMinutes, emptyList())
-        val labels = SleepWakeScorer.score(grid, wear, config.scorer)
+        val wake = SleepWakeModel.smoothedWake(grid, null)
+        val labels = SleepWakeModel.labels(grid, wear, wake)
         val rate = FloatArray(grid.size) { if (wear.isWorn(it)) grid.heartRate[it] else Float.NaN }
         val smooth = SptWindowDetector.rollingMedian(rate, config.heartRateMedianHalf)
         val hasNight = nights.isNotEmpty()
@@ -157,6 +262,12 @@ object WearNaps {
             val widened = earlier(grid, wear, smooth, baseline, labels, run, config)
             val nap = napOf(grid, labels, widened, config) ?: return@mapNotNull null
             val daytime = isDaytime(grid, run.first, config)
+            // Over the widened span, lead-in included: measured on the three episodes seen, the run alone gave 0.52,
+            // 0.85 and 0.96 (a run is quiet by definition, so the share says little), the widened span 0.44, 0.52
+            // and 1.0, which is the part of the evidence that told a desk from a bus.
+            val deepShare = widened.count { !smooth[it].isNaN() && smooth[it] <= baseline - drop(baseline, isDaytime(grid, it, config), config) }
+                .toFloat() / (widened.last - widened.first + 1)
+            if (deepShare < config.minDeepShare) return@mapNotNull null
             val pulses = widened.map { smooth[it] }.filter { !it.isNaN() }.sorted()
             NapReason(
                 nap = nap,
@@ -167,13 +278,18 @@ object WearNaps {
                 sleepShare = widened.count { labels[it] == SleepLabels.Sleep }.toFloat() / (widened.last - widened.first + 1),
                 meanMovement = widened.map { grid.movement[it] }.average().toFloat(),
                 onsetLookbackMinutes = run.first - widened.first,
+                deepShare = deepShare,
+                wakeProbability = widened.map { wake[it] }.sorted().let { listOf(it.quantile(0.25f), it.quantile(0.5f), it.quantile(0.75f)) },
+                sleepVoteShare = widened.count { wake[it] < SleepWakeModel.WakeProbability }.toFloat() / (widened.last - widened.first + 1),
+                meanPulseDrop = pulses.takeIf { it.isNotEmpty() }?.let { baseline - it.average().toFloat() } ?: 0f,
+                meanAngleChange = widened.map { grid.zAngleDelta[it] }.filter { !it.isNaN() }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
             )
         }
         return Report(baseline, baselineMinutes, naps)
     }
 
     /**
-     * The scorer's rescoring calls the first minutes after wakefulness wake,
+     * The model's smoothing calls the first minutes after wakefulness wake,
      * and the pulse needs minutes to fall: both put the onset late. Walk it
      * back over still, worn minutes whose pulse is already under the waking
      * level, and score them as sleep.
