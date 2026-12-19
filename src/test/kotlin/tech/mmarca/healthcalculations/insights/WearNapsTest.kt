@@ -71,6 +71,30 @@ class WearNapsTest {
         assertEquals(emptyList<WearNap>(), WearNaps.ofDay(rows, date, offset))
     }
 
+    /** Sitting at a desk: a still wrist, a pulse that hovers about 10 under the waking level and comes back above it. */
+    private fun desk(index: Int, time: java.time.Instant) =
+        WearSleepFixtures.worn(time, movement = 0f, heartRate = (if (index % 12 < 7) 59f else 66f) + (index * 7) % 3 * 0.4f)
+
+    @Test
+    fun `a desk with a still wrist and a pulse hovering under the waking level is not a nap`() {
+        val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 45) { i, t -> desk(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(285 * 60L), 120) { i, t -> awake(i, t) }
+
+        // Without the steadiness rule the model and the pulse drop alone call it a nap: the rule is what separates.
+        assertEquals(1, WearNaps.ofDay(rows, date, offset, WearNaps.Config(minDeepShare = 0f)).size)
+        assertEquals(emptyList<WearNap>(), WearNaps.ofDay(rows, date, offset))
+    }
+
+    @Test
+    fun `a still sofa nap with a deep pulse drop is found`() {
+        val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 40) { i, t -> nap(i, t) } +
+            WearSleepFixtures.minutes(morning.plusSeconds(280 * 60L), 120) { i, t -> awake(i, t) }
+
+        assertEquals(1, WearNaps.ofDay(rows, date, offset).size)
+    }
+
     @Test
     fun `the same minutes give the same nap identity as the day fills in`() {
         val full = day(240) { i, t -> awake(i, t) }

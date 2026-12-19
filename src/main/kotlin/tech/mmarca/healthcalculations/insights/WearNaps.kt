@@ -37,6 +37,8 @@ data class WearNap(val session: EstimatedSleepSession) {
  * lasts at most [Config.maxNapMinutes]; a longer one is a night the night
  * estimator has not found yet. Short gaps join two runs. A run within
  * [Config.nightGuardMinutes] of a night session is part of that night.
+ * The pulse must stay down: at least [Config.minDeepShare] of the nap's minutes are under the required drop.
+ * A model that is sure of sleep is not enough on its own, it was just as sure for an evening at a desk.
  * Between 22:00 and 06:00 a run counts only when a night session exists
  * in the minutes, with the smaller drop of [Config.nightDropBpm], so the
  * first hours of a night nobody estimated yet are not written as a nap.
@@ -73,6 +75,14 @@ object WearNaps {
         /** How far the onset may move back over still minutes with the pulse under the waking level. */
         val onsetLookbackMinutes: Int = 15,
         val onsetLookbackDropBpm: Float = 3f,
+        /**
+         * The share of a nap's minutes whose pulse is at least the required drop under the waking level. Sleep
+         * holds the pulse down; sitting still at a desk dips under the line now and then and comes back, so
+         * only about half of its minutes are under it. 0.7 is an app heuristic: on the three episodes seen it
+         * lies 0.18 above the two desk episodes (0.44 and 0.52) and 0.3 under the one real nap (1.0). Three
+         * episodes are not a validation.
+         */
+        val minDeepShare: Float = 0.7f,
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
     )
 
@@ -123,6 +133,8 @@ object WearNaps {
         val meanMovement: Float,
         /** Minutes the onset moved back over still minutes with a low pulse. */
         val onsetLookbackMinutes: Int,
+        /** The share of the nap's minutes whose pulse was at least [requiredDrop] under the waking level, 0 to 1. */
+        val deepShare: Float,
     )
 
     /** The waking level and the naps with their reasons. [wakingLevel] is null when too few minutes made one. */
@@ -162,6 +174,9 @@ object WearNaps {
             val widened = earlier(grid, wear, smooth, baseline, labels, run, config)
             val nap = napOf(grid, labels, widened, config) ?: return@mapNotNull null
             val daytime = isDaytime(grid, run.first, config)
+            val deepShare = widened.count { !smooth[it].isNaN() && smooth[it] <= baseline - drop(baseline, daytime, config) }
+                .toFloat() / (widened.last - widened.first + 1)
+            if (deepShare < config.minDeepShare) return@mapNotNull null
             val pulses = widened.map { smooth[it] }.filter { !it.isNaN() }.sorted()
             NapReason(
                 nap = nap,
@@ -172,6 +187,7 @@ object WearNaps {
                 sleepShare = widened.count { labels[it] == SleepLabels.Sleep }.toFloat() / (widened.last - widened.first + 1),
                 meanMovement = widened.map { grid.movement[it] }.average().toFloat(),
                 onsetLookbackMinutes = run.first - widened.first,
+                deepShare = deepShare,
             )
         }
         return Report(baseline, baselineMinutes, naps)
