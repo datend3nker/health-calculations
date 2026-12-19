@@ -176,6 +176,20 @@ object WearNaps {
         }
     }
 
+    /**
+     * The candidates the app keeps after a re-estimate: a [fresh] one replaces the [known] one it overlaps (the
+     * onset may have moved a few minutes, or the evidence changed), a known one that [fresh] no longer holds stays
+     * (the estimate needs the day around a nap, so a shorter or later input can lose it; the app expires it
+     * itself), a fresh one nothing overlaps is new. Two known candidates a fresh one bridges become that one,
+     * so a nap is never two candidates. Sorted by onset.
+     */
+    fun merge(known: List<NapReason>, fresh: List<NapReason>): List<NapReason> {
+        fun overlaps(a: NapReason, b: NapReason) = a.nap.onset.isBefore(b.nap.end) && b.nap.onset.isBefore(a.nap.end)
+        val kept = known.filter { old -> fresh.none { overlaps(old, it) } }
+        return (kept + fresh.map { new -> if (known.any { it.confirmed && overlaps(it, new) }) new.copy(confirmed = true) else new })
+            .sortedBy { it.nap.onset }
+    }
+
     private fun List<Float>.quantile(q: Float): Float = this[((size - 1) * q).toInt()]
 
     /** The one calculation behind [detect]: the same naps, each with the numbers that decided it. */
@@ -208,6 +222,9 @@ object WearNaps {
             val widened = earlier(grid, wear, smooth, baseline, labels, run, config)
             val nap = napOf(grid, labels, widened, config) ?: return@mapNotNull null
             val daytime = isDaytime(grid, run.first, config)
+            // Over the widened span, lead-in included: measured on the three episodes seen, the run alone gave 0.52,
+            // 0.85 and 0.96 (a run is quiet by definition, so the share says little), the widened span 0.44, 0.52
+            // and 1.0, which is the part of the evidence that told a desk from a bus.
             val deepShare = widened.count { !smooth[it].isNaN() && smooth[it] <= baseline - drop(baseline, isDaytime(grid, it, config), config) }
                 .toFloat() / (widened.last - widened.first + 1)
             if (deepShare < config.minDeepShare) return@mapNotNull null

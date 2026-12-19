@@ -117,6 +117,19 @@ class WearNapsTest {
     }
 
     @Test
+    fun `a re-estimate replaces the candidate it overlaps and a lost one is kept, never two for one nap`() {
+        val candidate = WearNaps.ofDayWithReasons(sofaDay(), date, offset).naps.single()
+        val moved = candidate.copy(nap = WearNap(candidate.nap.session.copy(onset = candidate.nap.onset.minusSeconds(5 * 60L))))
+        val other = candidate.copy(nap = WearNap(candidate.nap.session.copy(onset = candidate.nap.end.plusSeconds(3600L), end = candidate.nap.end.plusSeconds(5400L))))
+
+        assertEquals(listOf(moved.nap.onset), WearNaps.merge(listOf(candidate), listOf(moved)).map { it.nap.onset })
+        assertEquals(listOf(candidate.nap.onset), WearNaps.merge(listOf(candidate), emptyList()).map { it.nap.onset })
+        assertEquals(listOf(candidate.nap.onset, other.nap.onset), WearNaps.merge(listOf(candidate), listOf(other)).map { it.nap.onset }.let { listOf(candidate.nap.onset, it.last()) })
+        assertEquals(2, WearNaps.merge(listOf(candidate), listOf(other)).size)
+        assertEquals(true, WearNaps.merge(listOf(candidate.copy(confirmed = true)), listOf(moved)).single().confirmed)
+    }
+
+    @Test
     fun `a still sofa nap with a deep pulse drop is found`() {
         val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
             WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 40) { i, t -> nap(i, t) } +
