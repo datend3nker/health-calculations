@@ -37,8 +37,10 @@ data class WearNap(val session: EstimatedSleepSession) {
  * lasts at most [Config.maxNapMinutes]; a longer one is a night the night
  * estimator has not found yet. Short gaps join two runs. A run within
  * [Config.nightGuardMinutes] of a night session is part of that night.
- * The pulse must stay down: at least [Config.minDeepShare] of the nap's minutes are under the required drop.
- * A model that is sure of sleep is not enough on its own, it was just as sure for an evening at a desk.
+ * The model alone does not tell sleep from sitting still at a desk (it was as sure of sleep for both), so
+ * every candidate carries its evidence ([NapReason]: the share of minutes with the pulse under the required
+ * drop, the model's wake probability, movement and angle). A candidate is unconfirmed until the wearer
+ * answers; [resolve] applies the answers. [Config.minDeepShare] can drop the weak ones, off by default.
  * Between 22:00 and 06:00 a run counts only when a night session exists
  * in the minutes, with the smaller drop of [Config.nightDropBpm], so the
  * first hours of a night nobody estimated yet are not written as a nap.
@@ -78,11 +80,12 @@ object WearNaps {
         /**
          * The share of a nap's minutes whose pulse is at least the required drop under the waking level. Sleep
          * holds the pulse down; sitting still at a desk dips under the line now and then and comes back, so
-         * only about half of its minutes are under it. 0.7 is an app heuristic: on the three episodes seen it
-         * lies 0.18 above the two desk episodes (0.44 and 0.52) and 0.3 under the one real nap (1.0). Three
-         * episodes are not a validation.
+         * only about half of its minutes are under it. Off by default (0): the share is handed back on every
+         * candidate as [NapReason.deepShare], evidence the app weighs with the wearer's answer, and a bus nap
+         * must not be lost to a threshold. On the three episodes seen the share was 1.0 for a real nap and
+         * 0.44 and 0.52 for two evenings at a desk; 0.7 would separate those, three episodes are not a validation.
          */
-        val minDeepShare: Float = 0.7f,
+        val minDeepShare: Float = 0f,
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
     )
 
@@ -135,6 +138,16 @@ object WearNaps {
         val onsetLookbackMinutes: Int,
         /** The share of the nap's minutes whose pulse was at least [requiredDrop] under the waking level, 0 to 1. */
         val deepShare: Float,
+        /** Quartiles of the model's smoothed wake probability over the nap, [low, median, high]. */
+        val wakeProbability: List<Float>,
+        /** The share of the nap's minutes with a wake probability under 0.5, 0 to 1. */
+        val sleepVoteShare: Float,
+        /** Mean drop of the smoothed pulse under the waking level, in beats per minute. */
+        val meanPulseDrop: Float,
+        /** Mean change of the arm's z-angle per minute, degrees, or null when no minute had one. */
+        val meanAngleChange: Float?,
+        /** The wearer said yes to "did you sleep"; false is a candidate nobody answered. */
+        val confirmed: Boolean = false,
     )
 
     /** The waking level and the naps with their reasons. [wakingLevel] is null when too few minutes made one. */
@@ -144,6 +157,26 @@ object WearNaps {
         val baselineMinutes: Int,
         val naps: List<NapReason>,
     )
+
+    /** The wearer's answer to "did you sleep from [from] to [to]". */
+    data class NapAnswer(val from: Instant, val to: Instant, val slept: Boolean)
+
+    /**
+     * The candidates after the wearer's [answers]. A candidate that overlaps a "no" is dropped, one that
+     * overlaps a "yes" is marked confirmed, one nobody answered stays as it is (unconfirmed: the app writes
+     * only the confirmed ones). Overlap, not the onset, is what matches: a re-estimate moves a nap's onset
+     * by a few minutes as the day fills in. A "no" wins over a "yes" when both overlap.
+     */
+    fun resolve(candidates: List<NapReason>, answers: List<NapAnswer>): List<NapReason> = candidates.mapNotNull { candidate ->
+        val hits = answers.filter { it.from.isBefore(candidate.nap.end) && candidate.nap.onset.isBefore(it.to) }
+        when {
+            hits.any { !it.slept } -> null
+            hits.isNotEmpty() -> candidate.copy(confirmed = true)
+            else -> candidate
+        }
+    }
+
+    private fun List<Float>.quantile(q: Float): Float = this[((size - 1) * q).toInt()]
 
     /** The one calculation behind [detect]: the same naps, each with the numbers that decided it. */
     fun detectWithReasons(minutes: List<WearSleepMinute>, nights: List<EstimatedSleepSession>, config: Config = Config()): Report {
@@ -161,7 +194,8 @@ object WearNaps {
         }
         val (baselineOrNull, baselineMinutes) = wakingLevel(grid, wear, inNight, config)
         val baseline = baselineOrNull ?: return Report(null, baselineMinutes, emptyList())
-        val labels = SleepWakeModel.labels(grid, wear, null)
+        val wake = SleepWakeModel.smoothedWake(grid, null)
+        val labels = SleepWakeModel.labels(grid, wear, wake)
         val rate = FloatArray(grid.size) { if (wear.isWorn(it)) grid.heartRate[it] else Float.NaN }
         val smooth = SptWindowDetector.rollingMedian(rate, config.heartRateMedianHalf)
         val hasNight = nights.isNotEmpty()
@@ -188,6 +222,10 @@ object WearNaps {
                 meanMovement = widened.map { grid.movement[it] }.average().toFloat(),
                 onsetLookbackMinutes = run.first - widened.first,
                 deepShare = deepShare,
+                wakeProbability = widened.map { wake[it] }.sorted().let { listOf(it.quantile(0.25f), it.quantile(0.5f), it.quantile(0.75f)) },
+                sleepVoteShare = widened.count { wake[it] < SleepWakeModel.WakeProbability }.toFloat() / (widened.last - widened.first + 1),
+                meanPulseDrop = pulses.takeIf { it.isNotEmpty() }?.let { baseline - it.average().toFloat() } ?: 0f,
+                meanAngleChange = widened.map { grid.zAngleDelta[it] }.filter { !it.isNaN() }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
             )
         }
         return Report(baseline, baselineMinutes, naps)

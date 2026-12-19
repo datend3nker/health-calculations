@@ -75,15 +75,45 @@ class WearNapsTest {
     private fun desk(index: Int, time: java.time.Instant) =
         WearSleepFixtures.worn(time, movement = 0f, heartRate = (if (index % 12 < 7) 59f else 66f) + (index * 7) % 3 * 0.4f)
 
-    @Test
-    fun `a desk with a still wrist and a pulse hovering under the waking level is not a nap`() {
-        val rows = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
-            WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 45) { i, t -> desk(i, t) } +
-            WearSleepFixtures.minutes(morning.plusSeconds(285 * 60L), 120) { i, t -> awake(i, t) }
+    private fun deskDay() = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+        WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 45) { i, t -> desk(i, t) } +
+        WearSleepFixtures.minutes(morning.plusSeconds(285 * 60L), 120) { i, t -> awake(i, t) }
 
-        // Without the steadiness rule the model and the pulse drop alone call it a nap: the rule is what separates.
-        assertEquals(1, WearNaps.ofDay(rows, date, offset, WearNaps.Config(minDeepShare = 0f)).size)
-        assertEquals(emptyList<WearNap>(), WearNaps.ofDay(rows, date, offset))
+    private fun sofaDay() = WearSleepFixtures.minutes(morning, 240) { i, t -> awake(i, t) } +
+        WearSleepFixtures.minutes(morning.plusSeconds(240 * 60L), 40) { i, t -> nap(i, t) } +
+        WearSleepFixtures.minutes(morning.plusSeconds(280 * 60L), 120) { i, t -> awake(i, t) }
+
+    @Test
+    fun `a desk episode is a candidate with a low deep share, a nap with a deep drop has a high one`() {
+        val deskCandidate = WearNaps.ofDayWithReasons(deskDay(), date, offset).naps.single()
+        val sofaCandidate = WearNaps.ofDayWithReasons(sofaDay(), date, offset).naps.single()
+
+        assertTrue("desk ${deskCandidate.deepShare}", deskCandidate.deepShare < 0.7f)
+        assertTrue("sofa ${sofaCandidate.deepShare}", sofaCandidate.deepShare >= 0.7f)
+        assertEquals(3, deskCandidate.wakeProbability.size)
+        assertTrue(deskCandidate.wakeProbability.all { it in 0f..1f })
+        assertTrue(sofaCandidate.sleepVoteShare > 0.5f)
+        assertTrue(sofaCandidate.meanPulseDrop > deskCandidate.meanPulseDrop)
+        assertEquals(false, deskCandidate.confirmed)
+    }
+
+    @Test
+    fun `the deep share filter drops the desk episode when it is switched on`() {
+        assertEquals(emptyList<WearNap>(), WearNaps.ofDay(deskDay(), date, offset, WearNaps.Config(minDeepShare = 0.7f)))
+    }
+
+    @Test
+    fun `answers drop a no, mark a yes and leave the unanswered, matching by overlap`() {
+        val candidates = WearNaps.ofDayWithReasons(sofaDay(), date, offset).naps
+        val nap = candidates.single().nap
+        // The answer was given for the onset an earlier estimate had, a few minutes off.
+        val shifted = WearNaps.NapAnswer(nap.onset.minusSeconds(4 * 60L), nap.end.minusSeconds(3 * 60L), slept = true)
+        val elsewhere = WearNaps.NapAnswer(nap.end.plusSeconds(60 * 60L), nap.end.plusSeconds(90 * 60L), slept = false)
+
+        assertEquals(true, WearNaps.resolve(candidates, listOf(shifted)).single().confirmed)
+        assertEquals(false, WearNaps.resolve(candidates, listOf(elsewhere)).single().confirmed)
+        assertEquals(emptyList<WearNaps.NapReason>(), WearNaps.resolve(candidates, listOf(shifted.copy(slept = false))))
+        assertEquals(emptyList<WearNaps.NapReason>(), WearNaps.resolve(candidates, listOf(shifted, shifted.copy(slept = false))))
     }
 
     @Test
