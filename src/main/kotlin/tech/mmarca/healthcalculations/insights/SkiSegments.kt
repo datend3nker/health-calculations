@@ -76,9 +76,6 @@ object SkiSegments {
     /** After a lift, a stretch without one is a run only up to this long (unknown drops); longer is a rest. */
     const val MAX_RUN_MINUTES: Int = 25
 
-    /** The most a minute's height may differ from the minute before to be a reading, else the data has a hole. */
-    private const val MAX_ALTITUDE_GAP_MINUTES: Int = 2
-
     private const val MINUTE: Long = 60_000L
 
     /**
@@ -102,40 +99,37 @@ object SkiSegments {
                 )
             }
         }
-        val dropsKnown = byMinute.values.any { it.dropMetres != null }
         val lifts = liftRanges(byMinute, first, last)
         val segments = ArrayList<Segment>()
         var cursor = first
         for (lift in lifts) {
-            addGap(segments, byMinute, cursor, lift.first, dropsKnown, afterLift = segments.lastOrNull()?.type == Type.LIFT)
-            segments += segment(Type.LIFT, byMinute, lift.first, lift.last + 1, dropsKnown)
+            addGap(segments, byMinute, cursor, lift.first, afterLift = segments.lastOrNull()?.type == Type.LIFT)
+            segments += segment(Type.LIFT, byMinute, lift.first, lift.last + 1)
             cursor = lift.last + 1
         }
-        addGap(segments, byMinute, cursor, last, dropsKnown, afterLift = segments.lastOrNull()?.type == Type.LIFT)
+        addGap(segments, byMinute, cursor, last, afterLift = segments.lastOrNull()?.type == Type.LIFT)
         return Summary(segments)
     }
 
     /**
      * The session from [startMillis] to [endMillis] split by the height line [samples]. A minute's height
      * is the median of its samples, so a barometer's noise does not make a climb; its climb or drop is the
-     * change from the minute before. Missing minutes more than two apart start the line anew.
+     * change from the minute before. A change is read only between two minutes next to each other: a hole in the line gives no climb and no drop.
      */
     fun fromAltitude(samples: List<AltitudeSample>, startMillis: Long, endMillis: Long): Summary {
         val heights = samples.filter { it.altitudeMetres.isFinite() }
             .groupBy { it.epochMillis.floorDiv(MINUTE) }
-            .mapValues { (_, same) -> same.map { it.altitudeMetres }.sorted().let { it[it.size / 2] } }
+            .mapValues { (_, same) -> same.map { it.altitudeMetres }.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2]) / 2 } }
             .toSortedMap()
         val minutes = ArrayList<Minute>()
         var previous: Map.Entry<Long, Double>? = null
         for (entry in heights.entries) {
             val before = previous
             previous = entry
-            if (before == null || entry.key - before.key > MAX_ALTITUDE_GAP_MINUTES) continue
+            if (before == null || entry.key - before.key != 1L) continue
             val change = entry.value - before.value
             minutes += Minute(entry.key * MINUTE, maxOf(change, 0.0), maxOf(-change, 0.0))
         }
-        // A line with no change at all still knows its drops: mark it so by one empty minute.
-        if (minutes.isEmpty() && heights.size > 1) minutes += Minute(heights.firstKey() * MINUTE, 0.0, 0.0)
         return fromMinutes(minutes, startMillis, endMillis)
     }
 
@@ -169,30 +163,32 @@ object SkiSegments {
         byMinute: Map<Long, Minute>,
         from: Long,
         to: Long,
-        dropsKnown: Boolean,
         afterLift: Boolean,
     ) {
         if (to <= from) return
-        if (dropsKnown) {
-            val dropping = (from until to).filter { (byMinute[it]?.dropMetres ?: 0.0) >= MIN_RUN_MINUTE_DROP_METRES }
-            val total = (from until to).sumOf { byMinute[it]?.dropMetres ?: 0.0 }
-            if (dropping.isEmpty() || total < MIN_RUN_DROP_METRES) {
-                out += segment(Type.OTHER, byMinute, from, to, true)
-                return
-            }
-            val runFrom = dropping.first()
-            val runTo = dropping.last() + 1
-            if (runFrom > from) out += segment(Type.OTHER, byMinute, from, runFrom, true)
-            out += segment(Type.RUN, byMinute, runFrom, runTo, true)
-            if (to > runTo) out += segment(Type.OTHER, byMinute, runTo, to, true)
-        } else {
+        // Drops are known for a stretch when any of its minutes carries one; a stretch is judged on its own.
+        val dropsKnown = (from until to).any { byMinute[it]?.dropMetres != null }
+        if (!dropsKnown) {
             val type = if (afterLift && to - from <= MAX_RUN_MINUTES) Type.RUN else Type.OTHER
-            out += segment(type, byMinute, from, to, false)
+            out += segment(type, byMinute, from, to)
+            return
         }
+        val dropping = (from until to).filter { (byMinute[it]?.dropMetres ?: 0.0) >= MIN_RUN_MINUTE_DROP_METRES }
+        val runFrom = dropping.firstOrNull()
+        val runTo = (dropping.lastOrNull() ?: from) + 1
+        val runDrop = if (runFrom == null) 0.0 else (runFrom until runTo).sumOf { byMinute[it]?.dropMetres ?: 0.0 }
+        if (!afterLift || runFrom == null || runDrop < MIN_RUN_DROP_METRES) {
+            out += segment(Type.OTHER, byMinute, from, to)
+            return
+        }
+        if (runFrom > from) out += segment(Type.OTHER, byMinute, from, runFrom)
+        out += segment(Type.RUN, byMinute, runFrom, runTo)
+        if (to > runTo) out += segment(Type.OTHER, byMinute, runTo, to)
     }
 
-    private fun segment(type: Type, byMinute: Map<Long, Minute>, from: Long, to: Long, dropsKnown: Boolean): Segment {
+    private fun segment(type: Type, byMinute: Map<Long, Minute>, from: Long, to: Long): Segment {
         val range = from until to
+        val dropsKnown = range.any { byMinute[it]?.dropMetres != null }
         return Segment(
             type = type,
             startMillis = from * MINUTE,

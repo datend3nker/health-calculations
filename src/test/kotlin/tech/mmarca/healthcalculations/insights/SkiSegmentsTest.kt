@@ -160,4 +160,57 @@ class SkiSegmentsTest {
         assertTrue(SkiSegments.fromMinutes(minutes, t0, t0).segments.isEmpty())
         assertTrue(SkiSegments.fromAltitude(emptyList(), t0, t0 + 60_000L).segments.all { it.type == Type.OTHER })
     }
+
+    @Test
+    fun `a descent before the first lift is no run`() {
+        val result = summary(listOf(6 to -70.0, 8 to 50.0))
+
+        assertEquals(0, result.runCount)
+        assertEquals(1, result.liftCount)
+    }
+
+    @Test
+    fun `a run is judged on the drop of its own minutes`() {
+        // After a lift: 4, 4, 20 and 4 m of drop total 32 m, but only 20 m of it is a descent's minute.
+        val lift = climbs(1 to 60.0, 2 to 80.0, 3 to 70.0)
+        val drops = listOf(10 to 4.0, 11 to 4.0, 12 to 20.0, 13 to 4.0).map { (i, d) -> Minute(t0 + i * 60_000L, 0.0, d) }
+        val result = SkiSegments.fromMinutes(lift + drops, t0, t0 + 20 * 60_000L)
+
+        assertEquals(0, result.runCount)
+    }
+
+    @Test
+    fun `readings with a hole between them give neither climb nor drop`() {
+        val samples = listOf(
+            AltitudeSample(t0, 2000.0), AltitudeSample(t0 + 60_000L, 2016.0), AltitudeSample(t0 + 3 * 60_000L, 2032.0),
+            AltitudeSample(t0 + 4 * 60_000L, 2048.0),
+        )
+        val result = SkiSegments.fromAltitude(samples, t0, t0 + 6 * 60_000L)
+
+        assertEquals(0, result.liftCount)
+        assertTrue(result.segments.all { it.dropMetres == null || it.type == Type.OTHER })
+        assertNull(SkiSegments.fromAltitude(listOf(AltitudeSample(t0, 2000.0), AltitudeSample(t0 + 3 * 60_000L, 2010.0)), t0, t0 + 5 * 60_000L).segments.single().dropMetres)
+    }
+
+    @Test
+    fun `a minute with an even number of readings takes the middle of the two in the middle`() {
+        // Minutes of 0 0 | 0 0 12 12 | 12 12 24 24 | 24 24 36 36 m read 0, 6, 18 and 30 m: climbs of 6, 12 and 12 m, no lift.
+        val minutes = listOf(
+            listOf(0.0, 0.0), listOf(0.0, 0.0, 12.0, 12.0), listOf(12.0, 12.0, 24.0, 24.0), listOf(24.0, 24.0, 36.0, 36.0),
+        )
+        val samples = minutes.flatMapIndexed { m, heights ->
+            heights.mapIndexed { i, h -> AltitudeSample(t0 + m * 60_000L + i * 10_000L, 2000.0 + h) }
+        }
+
+        assertEquals(0, SkiSegments.fromAltitude(samples, t0, t0 + 5 * 60_000L).liftCount)
+    }
+
+    @Test
+    fun `drops known in one stretch do not turn another stretch's unknown drops into zero`() {
+        val lift = climbs(1 to 60.0, 2 to 80.0, 3 to 70.0)
+        val result = SkiSegments.fromMinutes(lift + listOf(Minute(t0 + 4 * 60_000L, 0.0, 0.0)) , t0, t0 + 30 * 60_000L)
+
+        // The stretch after the lift has one measured minute, so its drop is a measured small one: not a run.
+        assertEquals(0, result.runCount)
+    }
 }
