@@ -146,9 +146,32 @@ object WearNaps {
         val meanPulseDrop: Float,
         /** Mean change of the arm's z-angle per minute, degrees, or null when no minute had one. */
         val meanAngleChange: Float?,
-        /** The wearer said yes to "did you sleep"; false is a candidate nobody answered. */
-        val confirmed: Boolean = false,
-    )
+        /**
+         * The intervals the wearer answered "yes" to, which this candidate overlaps. Confirmation is bound to them:
+         * a candidate is [confirmed] only where they cover it, so a span a re-estimate widened or bridged beyond what
+         * was answered stays unconfirmed and is asked on its own.
+         */
+        val yesIntervals: List<NapAnswer> = emptyList(),
+    ) {
+        /**
+         * Whether the answered intervals cover the candidate's span, give or take [ConfirmTolerance]: a
+         * re-estimate moves an onset or end by a few minutes, a bridged or widened span does not count as answered.
+         */
+        val confirmed: Boolean
+            get() {
+                val from = nap.onset
+                val to = nap.end
+                var coveredUpTo = from
+                var uncovered = 0L
+                for (y in yesIntervals.sortedBy { it.from }) {
+                    if (!y.to.isAfter(coveredUpTo)) continue
+                    if (y.from.isAfter(coveredUpTo)) uncovered += minOf(y.from, to).epochSecond - coveredUpTo.epochSecond
+                    coveredUpTo = maxOf(coveredUpTo, minOf(y.to, to))
+                }
+                if (coveredUpTo.isBefore(to)) uncovered += to.epochSecond - coveredUpTo.epochSecond
+                return yesIntervals.isNotEmpty() && uncovered <= ConfirmTolerance.seconds
+            }
+    }
 
     /** The waking level and the naps with their reasons. [wakingLevel] is null when too few minutes made one. */
     data class Report(
@@ -158,37 +181,54 @@ object WearNaps {
         val naps: List<NapReason>,
     )
 
+    /** How much of a candidate's span may lie outside the answered intervals and still count as answered. */
+    val ConfirmTolerance: java.time.Duration = java.time.Duration.ofMinutes(5)
+
     /** The wearer's answer to "did you sleep from [from] to [to]". */
     data class NapAnswer(val from: Instant, val to: Instant, val slept: Boolean)
 
+    private fun overlaps(a: Instant, b: Instant, c: Instant, d: Instant) = a.isBefore(d) && c.isBefore(b)
+
     /**
-     * The candidates after the wearer's [answers]. A candidate that overlaps a "no" is dropped, one that
-     * overlaps a "yes" is marked confirmed, one nobody answered stays as it is (unconfirmed: the app writes
-     * only the confirmed ones). Overlap, not the onset, is what matches: a re-estimate moves a nap's onset
-     * by a few minutes as the day fills in. A "no" wins over a "yes" when both overlap.
+     * The candidates after the wearer's [answers]. A candidate that overlaps a "no" is dropped (a "no" always wins,
+     * also over an earlier "yes"). The "yes" answers it overlaps are added to its [NapReason.yesIntervals]; it is
+     * [NapReason.confirmed] only where they cover it, so re-applying an answer to a span that has since been widened
+     * does not confirm the widened part. One nobody answered stays unconfirmed (the app writes only confirmed ones).
+     * Overlap, not the onset, is what matches: a re-estimate moves a nap's onset by a few minutes.
      */
     fun resolve(candidates: List<NapReason>, answers: List<NapAnswer>): List<NapReason> = candidates.mapNotNull { candidate ->
-        val hits = answers.filter { it.from.isBefore(candidate.nap.end) && candidate.nap.onset.isBefore(it.to) }
+        val hits = answers.filter { overlaps(it.from, it.to, candidate.nap.onset, candidate.nap.end) }
         when {
             hits.any { !it.slept } -> null
-            hits.isNotEmpty() -> candidate.copy(confirmed = true)
+            hits.isNotEmpty() -> candidate.copy(yesIntervals = (candidate.yesIntervals + hits).distinct())
             else -> candidate
         }
     }
 
     /**
-     * The candidates the app keeps after a re-estimate: a [fresh] one replaces the [known] one it overlaps (the
-     * onset may have moved a few minutes, or the evidence changed), a known one that [fresh] no longer holds stays
-     * (the estimate needs the day around a nap, so a shorter or later input can lose it; the app expires it
-     * itself), a fresh one nothing overlaps is new. Two known candidates a fresh one bridges become that one,
-     * so a nap is never two candidates. Sorted by onset.
+     * The candidates the app keeps after a re-estimate: a [fresh] one replaces the [known] ones it overlaps (the onset
+     * may have moved, or the evidence changed) and inherits their answered intervals but not their confirmation: it
+     * is [NapReason.confirmed] only where those intervals cover it, so a confirmed candidate bridged with an
+     * unanswered one stays unconfirmed. A known one that [fresh] no longer holds stays (the estimate needs the day
+     * around a nap, so a shorter or later input can lose it; the app expires it). A fresh one nothing overlaps is new.
+     * Sorted by onset. The app should call [update], which also applies the answers to the whole list.
      */
     fun merge(known: List<NapReason>, fresh: List<NapReason>): List<NapReason> {
-        fun overlaps(a: NapReason, b: NapReason) = a.nap.onset.isBefore(b.nap.end) && b.nap.onset.isBefore(a.nap.end)
-        val kept = known.filter { old -> fresh.none { overlaps(old, it) } }
-        return (kept + fresh.map { new -> if (known.any { it.confirmed && overlaps(it, new) }) new.copy(confirmed = true) else new })
-            .sortedBy { it.nap.onset }
+        val kept = known.filter { old -> fresh.none { overlaps(old.nap.onset, old.nap.end, it.nap.onset, it.nap.end) } }
+        val replaced = fresh.map { new ->
+            val inherited = known.filter { overlaps(it.nap.onset, it.nap.end, new.nap.onset, new.nap.end) }.flatMap { it.yesIntervals }
+            new.copy(yesIntervals = (new.yesIntervals + inherited).distinct())
+        }
+        return (kept + replaced).sortedBy { it.nap.onset }
     }
+
+    /**
+     * The one entry point for the app after each estimate: [merge] [known] with [fresh], then [resolve] over the
+     * complete list with every [answers] the wearer has given. A "no" therefore removes an overlapping known
+     * candidate too, and a "yes" stays bound to the interval answered.
+     */
+    fun update(known: List<NapReason>, fresh: List<NapReason>, answers: List<NapAnswer>): List<NapReason> =
+        resolve(merge(known, fresh), answers)
 
     private fun List<Float>.quantile(q: Float): Float = this[((size - 1) * q).toInt()]
 

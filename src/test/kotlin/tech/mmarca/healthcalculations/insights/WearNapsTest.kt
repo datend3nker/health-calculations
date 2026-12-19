@@ -116,17 +116,80 @@ class WearNapsTest {
         assertEquals(emptyList<WearNaps.NapReason>(), WearNaps.resolve(candidates, listOf(shifted, shifted.copy(slept = false))))
     }
 
+    private fun at(base: WearNaps.NapReason, fromMin: Long, toMin: Long, confirmedBy: List<WearNaps.NapAnswer> = emptyList()): WearNaps.NapReason {
+        val t0 = base.nap.onset
+        return base.copy(
+            nap = WearNap(base.nap.session.copy(onset = t0.plusSeconds(fromMin * 60L), end = t0.plusSeconds(toMin * 60L))),
+            yesIntervals = confirmedBy,
+        )
+    }
+
+    private fun yes(base: WearNaps.NapReason, fromMin: Long, toMin: Long, slept: Boolean = true) =
+        WearNaps.NapAnswer(base.nap.onset.plusSeconds(fromMin * 60L), base.nap.onset.plusSeconds(toMin * 60L), slept)
+
+    private fun base() = WearNaps.ofDayWithReasons(sofaDay(), date, offset).naps.single()
+
     @Test
-    fun `a re-estimate replaces the candidate it overlaps and a lost one is kept, never two for one nap`() {
-        val candidate = WearNaps.ofDayWithReasons(sofaDay(), date, offset).naps.single()
-        val moved = candidate.copy(nap = WearNap(candidate.nap.session.copy(onset = candidate.nap.onset.minusSeconds(5 * 60L))))
-        val other = candidate.copy(nap = WearNap(candidate.nap.session.copy(onset = candidate.nap.end.plusSeconds(3600L), end = candidate.nap.end.plusSeconds(5400L))))
+    fun `a re-estimate replaces the candidate it overlaps, a lost one is kept and a separate fresh one is added`() {
+        val candidate = base()
+        val moved = at(candidate, -5, 35)
+        val other = at(candidate, 120, 150)
 
         assertEquals(listOf(moved.nap.onset), WearNaps.merge(listOf(candidate), listOf(moved)).map { it.nap.onset })
         assertEquals(listOf(candidate.nap.onset), WearNaps.merge(listOf(candidate), emptyList()).map { it.nap.onset })
-        assertEquals(listOf(candidate.nap.onset, other.nap.onset), WearNaps.merge(listOf(candidate), listOf(other)).map { it.nap.onset }.let { listOf(candidate.nap.onset, it.last()) })
-        assertEquals(2, WearNaps.merge(listOf(candidate), listOf(other)).size)
-        assertEquals(true, WearNaps.merge(listOf(candidate.copy(confirmed = true)), listOf(moved)).single().confirmed)
+        assertEquals(listOf(candidate.nap.onset, other.nap.onset), WearNaps.merge(listOf(candidate), listOf(other)).map { it.nap.onset })
+    }
+
+    @Test
+    fun `a shifted estimate of the same confirmed episode keeps its confirmation`() {
+        val candidate = base()
+        val answered = yes(candidate, 0, 40)
+        val known = WearNaps.resolve(listOf(candidate), listOf(answered))
+        assertEquals(true, known.single().confirmed)
+
+        val shifted = WearNaps.update(known, listOf(at(candidate, -4, 38)), listOf(answered))
+
+        assertEquals(true, shifted.single().confirmed)
+    }
+
+    @Test
+    fun `a bridge of a confirmed and an unanswered candidate stays unconfirmed`() {
+        val candidate = base()
+        val answered = yes(candidate, 0, 40)
+        val confirmed = WearNaps.resolve(listOf(candidate), listOf(answered)).single()
+        val unanswered = at(candidate, 50, 100)
+        val bridge = at(candidate, 0, 100)
+
+        val updated = WearNaps.update(listOf(confirmed, unanswered), listOf(bridge), listOf(answered))
+
+        assertEquals(1, updated.size)
+        assertEquals(false, updated.single().confirmed)
+        // Applying the same answer again does not confirm the widened part either.
+        assertEquals(false, WearNaps.resolve(updated, listOf(answered)).single().confirmed)
+    }
+
+    @Test
+    fun `after a split a yes confirms only what it covers`() {
+        val candidate = base()
+        val answered = yes(candidate, 0, 40)
+        val known = WearNaps.resolve(listOf(candidate), listOf(answered))
+        val head = at(candidate, 0, 40)
+        val tail = at(candidate, 60, 100)
+
+        val updated = WearNaps.update(known, listOf(head, tail), listOf(answered))
+
+        assertEquals(listOf(true, false), updated.map { it.confirmed })
+    }
+
+    @Test
+    fun `a no wins over an earlier confirmed known candidate, also after the merge`() {
+        val candidate = base()
+        val answered = yes(candidate, 0, 40)
+        val known = WearNaps.resolve(listOf(candidate), listOf(answered))
+        val no = yes(candidate, 10, 30, slept = false)
+
+        assertEquals(emptyList<WearNaps.NapReason>(), WearNaps.update(known, listOf(at(candidate, -2, 41)), listOf(answered, no)))
+        assertEquals(emptyList<WearNaps.NapReason>(), WearNaps.update(known, emptyList(), listOf(answered, no)))
     }
 
     @Test
