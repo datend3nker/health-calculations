@@ -22,11 +22,17 @@ private val DEFAULT_SLEEP_SESSION_MERGE_GAP: Duration = Duration.ofMinutes(60)
  * fills a stretch the preferred session marks awake. Sessions of other sources that overlap no
  * preferred session stay, so a night the preferred source missed, or a nap, is still counted. Empty
  * (the default) is the automatic choice: the richest session wins.
+ *
+ * [preferredSourcesAt], when given, chooses per night instead: it is asked, for two overlapping
+ * sessions, with the later of their end times (the night's wake-up) and answers that night's
+ * preferred sources, so one night can follow another source than the rest. It replaces
+ * [preferredSources]. Null (the default) leaves every night to [preferredSources].
  */
 fun mergeSleepSessions(
     sessions: List<SleepData>,
     maxGap: Duration = DEFAULT_SLEEP_SESSION_MERGE_GAP,
     preferredSources: Set<String> = emptySet(),
+    preferredSourcesAt: ((nightEnd: java.time.Instant) -> Set<String>)? = null,
 ): List<SleepData> {
     if (sessions.size < 2) return sessions.sortedByDescending { it.endTime }
 
@@ -56,7 +62,7 @@ fun mergeSleepSessions(
 
     return groups
         .map { group -> group.toMergedSleepSession(maxGap) }
-        .deduplicateOverlappingSleepSessions(preferredSources)
+        .deduplicateOverlappingSleepSessions(preferredSources, preferredSourcesAt)
         .sortedWith(compareByDescending<SleepData> { it.endTime }.thenByDescending { it.startTime }.thenBy { it.source })
 }
 
@@ -127,7 +133,10 @@ private fun List<SleepData>.toMergedSleepSession(maxGap: Duration): SleepData {
     )
 }
 
-private fun List<SleepData>.deduplicateOverlappingSleepSessions(preferredSources: Set<String>): List<SleepData> {
+private fun List<SleepData>.deduplicateOverlappingSleepSessions(
+    preferredSources: Set<String>,
+    preferredSourcesAt: ((java.time.Instant) -> Set<String>)?,
+): List<SleepData> {
     if (size < 2) return this
 
     var current = this
@@ -141,7 +150,11 @@ private fun List<SleepData>.deduplicateOverlappingSleepSessions(preferredSources
                 if (duplicateIndex == -1) {
                     kept += session
                 } else {
-                    kept[duplicateIndex] = richerSleepSession(kept[duplicateIndex], session, preferredSources)
+                    kept[duplicateIndex] = richerSleepSession(
+                        kept[duplicateIndex],
+                        session,
+                        preferredSourcesAt?.invoke(maxOf(kept[duplicateIndex].endTime, session.endTime)) ?: preferredSources,
+                    )
                 }
             }
         if (kept.size == current.size) return kept
