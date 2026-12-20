@@ -10,6 +10,7 @@ import org.junit.Test
 class CuffEstimateValidationTest {
 
     private val minute = 60_000L
+    private var nextAt = 1_000_000L
 
     private fun sample(
         interval: Double = 900.0,
@@ -21,7 +22,8 @@ class CuffEstimateValidationTest {
         beats: Int = 40,
         quality: Double = 0.9,
         motion: Double? = 0.1,
-    ) = CuffEstimateSample(gap, beats, quality, motion, interval, rise, 300.0, -0.5, -0.8, 9, pulse, sys, dia)
+        at: Long = nextAt++,
+    ) = CuffEstimateSample(at, gap, beats, quality, motion, interval, rise, 300.0, -0.5, -0.8, 9, pulse, sys, dia)
 
     /** Pressures that follow the interval and the rise time, plus a little noise. */
     private fun linked(n: Int, seed: Long = 7): List<CuffEstimateSample> {
@@ -129,5 +131,27 @@ class CuffEstimateValidationTest {
         val samples = List(10) { sample(interval = 900.0, sys = 100 + it) }
         val interval = CuffEstimateValidation.validate(samples).correlations.first { it.feature == CuffEstimateFeature.INTERVAL }
         assertNull(interval.systolicR)
+    }
+
+    @Test
+    fun `a cuff reading paired twice counts once`() {
+        val one = linked(6)
+        val twice = one + one.map { sample(interval = it.intervalMillis, sys = it.systolicMmHg, dia = it.diastolicMmHg, at = it.cuffAtMillis, gap = 5 * minute) }
+        val result = CuffEstimateValidation.validate(twice)
+        assertEquals(6, result.validPairs)
+        assertEquals(CuffEstimateStatus.NOT_ENOUGH_PAIRS, result.status)
+    }
+
+    @Test
+    fun `only the newest pairs are looked at`() {
+        val result = CuffEstimateValidation.validate(linked(CuffEstimateValidation.MAX_PAIRS + 15))
+        assertEquals(CuffEstimateValidation.MAX_PAIRS, result.validPairs)
+    }
+
+    @Test
+    fun `a non-finite feature has no correlation and is no candidate`() {
+        val samples = linked(12).mapIndexed { i, s -> if (i == 3) sample(interval = Double.NaN, sys = s.systolicMmHg, dia = s.diastolicMmHg) else s }
+        val result = CuffEstimateValidation.validate(samples)
+        assertFalse(result.systolic!!.features.contains(CuffEstimateFeature.INTERVAL))
     }
 }

@@ -10,11 +10,13 @@ enum class CuffEstimateFeature { INTERVAL, RISE, WIDTH, B_OVER_A, AUGMENTATION, 
  * One cuff reading with the pulse-wave window paired to it ([CuffPulseWavePairing]), as the offline validation
  * needs it. Plain numbers: the app maps its own rows onto this. A feature the window did not give is null.
  *
+ * @property cuffAtMillis when the cuff reading was taken; the identity of the reading, so a reading counts once.
  * @property gapMillis the distance of the window's middle from the cuff reading.
  * @property signalQuality 0..1, [PulseWaveFeatures]' quality.
  * @property motionLevel the window's accelerometer spread in m/s², null when the watch had no reading.
  */
 class CuffEstimateSample(
+    val cuffAtMillis: Long,
     val gapMillis: Long,
     val usableBeats: Int,
     val signalQuality: Double,
@@ -116,6 +118,9 @@ object CuffEstimateValidation {
     const val MAX_GAP_MILLIS = 15L * 60 * 1000
     const val MIN_IMPROVEMENT = 0.2
 
+    /** The newest usable pairs the validation looks at; older ones are left out. */
+    const val MAX_PAIRS = 60
+
     /** The window's accelerometer spread, m/s², above which it is not still enough (app heuristic). */
     const val MAX_MOTION_LEVEL = 0.5
 
@@ -132,12 +137,18 @@ object CuffEstimateValidation {
             (sample.motionLevel?.let { it <= MAX_MOTION_LEVEL } ?: true)
 
     fun validate(samples: List<CuffEstimateSample>): CuffEstimateResult {
+        // One row per cuff reading (the closest window), so a held-out reading is never also in the training set; the
+        // newest MAX_PAIRS readings, which also bounds the cubic cost of the nested cross-validation.
         val valid = samples.filter(::usable)
+            .groupBy { it.cuffAtMillis }
+            .map { (_, rows) -> rows.minBy { it.gapMillis } }
+            .sortedBy { it.cuffAtMillis }
+            .takeLast(MAX_PAIRS)
         val correlations = CuffEstimateFeature.entries.map { correlation(it, valid) }
         if (valid.size < MIN_PAIRS) {
             return CuffEstimateResult(CuffEstimateStatus.NOT_ENOUGH_PAIRS, samples.size, valid.size, MIN_PAIRS, correlations, null, null)
         }
-        val candidates = CuffEstimateFeature.entries.filter { f -> valid.all { it.value(f) != null } }
+        val candidates = CuffEstimateFeature.entries.filter { f -> valid.all { it.value(f)?.isFinite() == true } }
         val subsets = candidates.map { listOf(it) } + candidates.flatMapIndexed { i, a -> candidates.drop(i + 1).map { listOf(a, it) } }
         if (subsets.isEmpty()) {
             return CuffEstimateResult(CuffEstimateStatus.NOT_VALIDATED, samples.size, valid.size, MIN_PAIRS, correlations, null, null)
@@ -150,7 +161,7 @@ object CuffEstimateValidation {
     }
 
     private fun correlation(feature: CuffEstimateFeature, valid: List<CuffEstimateSample>): FeatureCorrelation {
-        val have = valid.filter { it.value(feature) != null }
+        val have = valid.filter { it.value(feature)?.isFinite() == true }
         if (have.size < MIN_CORRELATION_PAIRS) return FeatureCorrelation(feature, have.size, null, null)
         val x = have.map { checkNotNull(it.value(feature)) }
         return FeatureCorrelation(
@@ -167,7 +178,7 @@ object CuffEstimateValidation {
         val sxx = x.sumOf { (it - mx) * (it - mx) }
         val syy = y.sumOf { (it - my) * (it - my) }
         if (sxx < MIN_SD || syy < MIN_SD) return null
-        return x.indices.sumOf { (x[it] - mx) * (y[it] - my) } / sqrt(sxx * syy)
+        return (x.indices.sumOf { (x[it] - mx) * (y[it] - my) } / sqrt(sxx * syy)).takeIf { it.isFinite() }
     }
 
     private fun target(x: List<DoubleArray>, y: DoubleArray, candidates: List<CuffEstimateFeature>, subsets: List<List<CuffEstimateFeature>>): CuffTargetValidation {
