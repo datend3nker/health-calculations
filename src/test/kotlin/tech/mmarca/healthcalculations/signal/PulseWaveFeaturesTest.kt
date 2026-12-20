@@ -133,4 +133,55 @@ class PulseWaveFeaturesTest {
     }
 
     private fun extract(w: Pair<DoubleArray, DoubleArray>) = PulseWaveFeatures.extract(w.first, w.second)
+
+    @Test
+    fun `diagnose of a clean window gives the same window as extract and no rejection`() {
+        val (t, v) = window()
+        val d = PulseWaveFeatures.diagnose(t, v)
+        val e = PulseWaveFeatures.extract(t, v)!!
+        assertNull(d.rejection)
+        assertEquals(e.usableBeats, d.window!!.usableBeats)
+        assertEquals(e.signalQuality, d.window!!.signalQuality, 0.0)
+        assertEquals(t.size, d.samples)
+        assertEquals(e.usableBeats, d.usableBeats)
+        assertEquals(40.0, d.longestGapMillis, 1e-9)
+        assertEquals(800.0, d.medianIntervalMillis!!, 20.0)
+    }
+
+    @Test
+    fun `diagnose names the gate that dropped a window`() {
+        val (t, v) = window()
+        assertEquals(PulseWaveRejection.MOTION, PulseWaveFeatures.diagnose(t, v, 5.0, 1.0).rejection)
+        val (st, sv) = window(seconds = 10)
+        assertEquals(PulseWaveRejection.TOO_SHORT, PulseWaveFeatures.diagnose(st, sv).rejection)
+        val gapped = t.copyOf()
+        for (i in 300 until gapped.size) gapped[i] += 200.0
+        val gap = PulseWaveFeatures.diagnose(gapped, v)
+        assertEquals(PulseWaveRejection.GAP, gap.rejection)
+        assertEquals(240.0, gap.longestGapMillis, 1e-9)
+        assertNull(gap.window)
+        val flat = PulseWaveFeatures.diagnose(t, DoubleArray(t.size) { 1.0 })
+        assertEquals(PulseWaveRejection.NO_RHYTHM, flat.rejection)
+    }
+
+    @Test
+    fun `an upside-down pulse is turned around and measured like the right way up one`() {
+        val (t, v) = window()
+        val mean = v.average()
+        val inverted = DoubleArray(v.size) { 2 * mean - v[it] }
+        val up = PulseWaveFeatures.diagnose(t, v)
+        val down = PulseWaveFeatures.diagnose(t, inverted)
+        assertTrue(!up.upsideDown)
+        assertTrue(down.upsideDown)
+        assertNull(down.rejection)
+        assertEquals(up.window!!.riseMillis, down.window!!.riseMillis, 45.0)
+        assertEquals(800.0, down.window!!.intervalMillis, 20.0)
+    }
+
+    @Test
+    fun `diagnose counts why beats were not measured`() {
+        val (t, v) = window(riseMillis = 700.0, decayMillis = 100.0)
+        val d = PulseWaveFeatures.diagnose(t, v)
+        assertTrue("${d.rejection} ${d.beatRejections}", d.beatRejections.isNotEmpty() || d.rejection == null)
+    }
 }
