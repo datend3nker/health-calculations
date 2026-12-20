@@ -56,6 +56,67 @@ class PulseWaveWindow(
     val usableBeats: Int get() = beats.size
 }
 
+/** Why [PulseWaveFeatures.diagnose] returned no window. */
+enum class PulseWaveRejection {
+    /** The caller's motion level was above its limit. */
+    MOTION,
+
+    /** The window spans less than [PulseWaveFeatures.MIN_WINDOW_MILLIS]. */
+    TOO_SHORT,
+
+    /** Two samples are further apart than [PpgBeats.MAX_GAP_MILLIS]. */
+    GAP,
+
+    /** The beat detector found no rhythm, or fewer than three beats. */
+    NO_RHYTHM,
+
+    /** Fewer than [PulseWaveFeatures.MIN_USABLE_BEATS] beats kept their base features and their height. */
+    FEW_USABLE_BEATS,
+
+    /** The window's quality is below [PulseWaveFeatures.MIN_SIGNAL_QUALITY]. */
+    LOW_QUALITY,
+}
+
+/** Why one detected beat gave no measured pulse; counted in [PulseWaveDiagnosis.beatRejections]. */
+enum class BeatRejection {
+    INTERVAL_RANGE,
+    INTERVAL_DEVIATION,
+    FOOT_WINDOW,
+    NO_HEIGHT,
+    RISE_TOO_SHORT,
+    RISE_TOO_LONG,
+}
+
+/**
+ * What [PulseWaveFeatures.diagnose] saw: the [window] (null when [rejection] is set) and the counts at
+ * each gate. Only numbers about the window, never its samples.
+ *
+ * @property samples the number of samples.
+ * @property spanMillis first to last sample.
+ * @property longestGapMillis the largest distance between two samples.
+ * @property detectedBeats beats the detector found (0 when it did not run).
+ * @property measuredBeats beats that gave their base features.
+ * @property usableBeats measured beats that also passed the amplitude filter.
+ * @property signalQuality null when it was not computed.
+ * @property medianIntervalMillis the detected beats' median interval, null when not computed.
+ * @property beatRejections per reason, the beats dropped (only non-zero counts).
+ * @property upsideDown the sensor's signal fell with each pulse and was turned around before measuring.
+ */
+class PulseWaveDiagnosis(
+    val window: PulseWaveWindow?,
+    val rejection: PulseWaveRejection?,
+    val samples: Int,
+    val spanMillis: Double,
+    val longestGapMillis: Double,
+    val detectedBeats: Int,
+    val measuredBeats: Int,
+    val usableBeats: Int,
+    val signalQuality: Double?,
+    val medianIntervalMillis: Double?,
+    val beatRejections: Map<BeatRejection, Int>,
+    val upsideDown: Boolean = false,
+)
+
 /**
  * Pulse-wave shape features from a short raw PPG window, such as the 25 Hz window the watch records
  * ([PpgBeats.SAMPLE_RATE_HZ]).
@@ -136,28 +197,81 @@ object PulseWaveFeatures {
         motionLevel: Double? = null,
         maxMotionLevel: Double? = null,
         beatTimesMillis: DoubleArray? = null,
-    ): PulseWaveWindow? {
+    ): PulseWaveWindow? = diagnose(timesMillis, values, motionLevel, maxMotionLevel, beatTimesMillis).window
+
+    /**
+     * [extract] with the reason when it returns nothing and the counts at each gate: which gate a real
+     * sensor's windows fail is read from here. The counts are numbers about the window, never its samples.
+     * [PulseWaveDiagnosis.window] is exactly what [extract] returns.
+     */
+    fun diagnose(
+        timesMillis: DoubleArray,
+        values: DoubleArray,
+        motionLevel: Double? = null,
+        maxMotionLevel: Double? = null,
+        beatTimesMillis: DoubleArray? = null,
+    ): PulseWaveDiagnosis {
         require(timesMillis.size == values.size)
-        if (motionLevel != null && maxMotionLevel != null && motionLevel > maxMotionLevel) return null
-        if (timesMillis.size < 2 || timesMillis.last() - timesMillis.first() < MIN_WINDOW_MILLIS) return null
-        val x = PpgBeats.conditioned(timesMillis, values, HIGH_CUT_HZ) ?: return null
-        val beatTimes = beatTimesMillis ?: PpgBeats.detect(timesMillis, values) ?: return null
-        if (beatTimes.size < 3) return null
+        val span = if (timesMillis.size < 2) 0.0 else timesMillis.last() - timesMillis.first()
+        var longestGap = 0.0
+        for (i in 1 until timesMillis.size) longestGap = maxOf(longestGap, timesMillis[i] - timesMillis[i - 1])
+        val beatRejects = IntArray(BeatRejection.entries.size)
+        var upsideDown = false
+        fun report(
+            rejection: PulseWaveRejection?,
+            window: PulseWaveWindow? = null,
+            detected: Int = 0,
+            measured: Int = 0,
+            usable: Int = 0,
+            quality: Double? = null,
+            interval: Double? = null,
+        ) = PulseWaveDiagnosis(
+            window, rejection, timesMillis.size, span, longestGap, detected, measured, usable, quality, interval,
+            BeatRejection.entries.associateWith { beatRejects[it.ordinal] }.filterValues { it > 0 },
+            upsideDown,
+        )
+        if (motionLevel != null && maxMotionLevel != null && motionLevel > maxMotionLevel) {
+            return report(PulseWaveRejection.MOTION)
+        }
+        if (timesMillis.size < 2 || span < MIN_WINDOW_MILLIS) return report(PulseWaveRejection.TOO_SHORT)
+        var x = PpgBeats.conditioned(timesMillis, values, HIGH_CUT_HZ) ?: return report(PulseWaveRejection.GAP)
+        // A sensor may report light absorbed (it falls with each pulse) or light returned (it rises); the
+        // beat is the rise either way. Decide by which edge is steeper, and turn the signal around if the
+        // falling one is.
+        val inverted = isUpsideDown(x)
+        upsideDown = inverted
+        if (inverted) x = DoubleArray(x.size) { -x[it] }
+        // Beat times the caller found on the signal as it came are on the wrong edge when it is upside down.
+        val beatTimes = (if (inverted) null else beatTimesMillis)
+            ?: PpgBeats.detect(timesMillis, if (inverted) DoubleArray(values.size) { -values[it] } else values)
+            ?: return report(PulseWaveRejection.NO_RHYTHM)
+        if (beatTimes.size < 3) return report(PulseWaveRejection.NO_RHYTHM, detected = beatTimes.size)
         val positions = DoubleArray(beatTimes.size) { (beatTimes[it] - timesMillis[0]) / STEP_MILLIS }
         val medianInterval = (1 until positions.size).map { (positions[it] - positions[it - 1]) * STEP_MILLIS }
-            .medianOrNull() ?: return null
+            .medianOrNull() ?: return report(PulseWaveRejection.NO_RHYTHM, detected = beatTimes.size)
         val d2 = DoubleArray(x.size) { i ->
             if (i == 0 || i == x.size - 1) 0.0 else (x[i + 1] - 2 * x[i] + x[i - 1]) * SAMPLE_RATE * SAMPLE_RATE
         }
         val measured = (1 until positions.size).mapNotNull { k ->
-            measureBeat(x, d2, positions[k - 1], positions[k], medianInterval, timesMillis[0])
+            measureBeat(x, d2, positions[k - 1], positions[k], medianInterval, timesMillis[0], beatRejects)
         }
-        val typicalAmplitude = measured.map { it.amplitude }.medianOrNull() ?: return null
+        val typicalAmplitude = measured.map { it.amplitude }.medianOrNull()
+            ?: return report(PulseWaveRejection.FEW_USABLE_BEATS, detected = positions.size, interval = medianInterval)
         val beats = measured.filter { it.amplitude >= MIN_AMPLITUDE_SHARE * typicalAmplitude }
-        if (beats.size < MIN_USABLE_BEATS) return null
+        if (beats.size < MIN_USABLE_BEATS) {
+            return report(
+                PulseWaveRejection.FEW_USABLE_BEATS, detected = positions.size, measured = measured.size,
+                usable = beats.size, interval = medianInterval,
+            )
+        }
         val quality = quality(beats.size, positions.size - 1, positions)
-        if (quality < MIN_SIGNAL_QUALITY) return null
-        return PulseWaveWindow(
+        if (quality < MIN_SIGNAL_QUALITY) {
+            return report(
+                PulseWaveRejection.LOW_QUALITY, detected = positions.size, measured = measured.size,
+                usable = beats.size, quality = quality, interval = medianInterval,
+            )
+        }
+        val window = PulseWaveWindow(
             beats = beats,
             detectedBeats = positions.size,
             signalQuality = quality,
@@ -168,6 +282,24 @@ object PulseWaveFeatures {
             bOverA = beats.mapNotNull { it.bOverA }.medianIfHalf(beats.size),
             augmentationProxy = beats.mapNotNull { it.augmentationProxy }.medianIfHalf(beats.size),
         )
+        return report(
+            null, window, positions.size, measured.size, beats.size, quality, medianInterval,
+        )
+    }
+
+    /**
+     * True when the signal's steepest edges fall: a pulse rises faster than it decays, so the first
+     * difference of a right-way-up pulse train is skewed to the positive side, of an upside-down one to
+     * the negative. Needs a rhythm to say anything; a flat or noise-only signal reads as right way up.
+     */
+    private fun isUpsideDown(x: DoubleArray): Boolean {
+        if (x.size < 3) return false
+        val d = DoubleArray(x.size - 1) { x[it + 1] - x[it] }
+        val mean = d.average()
+        val variance = d.sumOf { (it - mean) * (it - mean) } / d.size
+        if (variance <= 0.0) return false
+        val skew = d.sumOf { (it - mean) * (it - mean) * (it - mean) } / d.size / (variance * sqrt(variance))
+        return skew < 0
     }
 
     private fun List<Double>.median(): Double = checkNotNull(medianOrNull())
@@ -190,21 +322,31 @@ object PulseWaveFeatures {
         peak: Double,
         medianIntervalMillis: Double,
         startMillis: Double,
+        rejects: IntArray,
     ): PulseBeat? {
+        fun no(why: BeatRejection): PulseBeat? {
+            rejects[why.ordinal]++
+            return null
+        }
         val interval = (peak - previousPeak) * STEP_MILLIS
-        if (interval !in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS) return null
-        if (abs(interval - medianIntervalMillis) > INTERVAL_TOLERANCE * medianIntervalMillis) return null
+        if (interval !in MIN_INTERVAL_MILLIS..MAX_INTERVAL_MILLIS) return no(BeatRejection.INTERVAL_RANGE)
+        if (abs(interval - medianIntervalMillis) > INTERVAL_TOLERANCE * medianIntervalMillis) {
+            return no(BeatRejection.INTERVAL_DEVIATION)
+        }
         val span = peak - previousPeak
         val footFrom = ceil(previousPeak + FOOT_SEARCH_START * span).toInt()
         val peakIndex = localMax(x, peak.roundToInt())
-        if (footFrom < 1 || peakIndex + 2 >= x.size || footFrom >= peakIndex - 1) return null
+        if (footFrom < 1 || peakIndex + 2 >= x.size || footFrom >= peakIndex - 1) {
+            return no(BeatRejection.FOOT_WINDOW)
+        }
         val footIndex = (footFrom until peakIndex).minBy { x[it] }
         val foot = refine(x, footIndex, minimum = true)
         val top = refine(x, peakIndex, minimum = false)
         val height = x[peakIndex] - x[footIndex]
-        if (height <= 0) return null
+        if (height <= 0) return no(BeatRejection.NO_HEIGHT)
         val rise = (top - foot) * STEP_MILLIS
-        if (rise < 2 * STEP_MILLIS || rise > MAX_RISE_SHARE * interval) return null
+        if (rise < 2 * STEP_MILLIS) return no(BeatRejection.RISE_TOO_SHORT)
+        if (rise > MAX_RISE_SHARE * interval) return no(BeatRejection.RISE_TOO_LONG)
         val half = x[footIndex] + 0.5 * height
         val width = widthAt(x, footIndex, peakIndex, half, (peakIndex + 0.9 * span).toInt())
         val (bOverA, proxy) = secondDerivative(d2, footIndex, peakIndex, span)
