@@ -130,4 +130,50 @@ class SleepPreferredSourceTest {
             }
         }
     }
+
+    private val night2 = 24 * 60
+
+    private fun twoNights(): List<SleepData> = listOf(
+        session("p1", samsung, 0, 480, List(40) { Triple(if (it % 2 == 0) light else deep, it * 12, (it + 1) * 12) }),
+        session("w1", watch, 20, 470),
+        session("p2", samsung, night2, night2 + 480),
+        session("w2", watch, night2 + 20, night2 + 470),
+    )
+
+    @Test
+    fun `a night's own choice overrides the default for that night only`() {
+        // Default: the watch; the second night alone follows the phone.
+        val at = { end: Instant -> if (end >= at(night2)) setOf(samsung) else prefer }
+        val merged = mergeSleepSessions(twoNights(), preferredSources = prefer, preferredSourcesAt = at)
+        assertEquals(listOf("p2", "w1"), ids(merged))
+        // Without the per-night function the default holds for both.
+        assertEquals(listOf("w1", "w2"), ids(mergeSleepSessions(twoNights(), preferredSources = prefer)))
+    }
+
+    @Test
+    fun `no per-night function or one that answers the default changes nothing`() {
+        val base = mergeSleepSessions(twoNights(), preferredSources = prefer)
+        assertEquals(base, mergeSleepSessions(twoNights(), preferredSources = prefer, preferredSourcesAt = null))
+        assertEquals(base, mergeSleepSessions(twoNights(), preferredSources = emptySet(), preferredSourcesAt = { prefer }))
+        // A night reset to automatic is the richest session again, the others stay on the watch.
+        val auto = mergeSleepSessions(twoNights(), preferredSourcesAt = { end -> if (end >= at(night2)) emptySet() else prefer })
+        assertEquals(listOf("p2", "w1"), ids(auto))
+    }
+
+    @Test
+    fun `per-night choices are order independent and idempotent`() {
+        val rnd = Random(5)
+        repeat(500) { n ->
+            val list = List(rnd.nextInt(2, 6)) { i ->
+                val start = rnd.nextInt(0, 3 * 24 * 60)
+                val src = listOf(samsung, watch)[rnd.nextInt(2)]
+                session("$src$i", src, start, start + rnd.nextInt(60, 500))
+            }
+            val at = { end: Instant -> if ((end.toEpochMilli() / 60_000 / 1440) % 2 == 0L) prefer else setOf(samsung) }
+            fun key(l: List<SleepData>) = l.map { it.startTime to it.endTime to it.source }
+            val a = mergeSleepSessions(list, preferredSourcesAt = at)
+            assertEquals("order, case $n", key(a), key(mergeSleepSessions(list.shuffled(rnd), preferredSourcesAt = at)))
+            assertEquals("again, case $n", key(a), key(mergeSleepSessions(a, preferredSourcesAt = at)))
+        }
+    }
 }
