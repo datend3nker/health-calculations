@@ -153,4 +153,17 @@ class SleepUnionAwakeTest {
         assertEquals(hm(6, 50), merged.single().durationMs)
         assertEquals(0, splitNightAndNaps(listOf(a, b)).naps.size)
     }
+
+    @Test fun `merging an unstaged part with a staged one keeps both in the night`() {
+        val a = session("a", "x", t(15, 0, 0), t(15, 4, 0))
+        val b = session(
+            "b", "x", t(15, 4, 0), t(15, 8, 0),
+            listOf(stage(t(15, 4, 0), t(15, 8, 0), SleepStage.STAGE_LIGHT)),
+        )
+        val merged = mergeSleepSessions(listOf(a, b)).single()
+        assertEquals(hm(8, 0), merged.durationMs)
+        assertEquals(hm(8, 0), sleepSessionsUnionMs(listOf(merged)))
+        assertEquals(hm(8, 0), dailySleepSummary(listOf(merged), date, zone = zone)!!.durationMs)
+        assertEquals(hm(8, 0), dailySleepSummary(listOf(a, b), date, zone = zone)!!.durationMs)
+    }
 }
