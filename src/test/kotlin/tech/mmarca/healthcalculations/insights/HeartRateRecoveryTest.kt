@@ -528,4 +528,33 @@ class HeartRateRecoveryTest {
         assertNotNull(window)
         assertEquals(at(-300), window!!.recoveryStart)
     }
+
+    @Test
+    fun `an unusable reading names one reason, a comparable one none`() {
+        val clean = calculate(strapSamples())
+        assertNull(clean.unusableReason)
+
+        assertEquals(HeartRateRecoveryReason.NO_HEART_RATE_AT_STOP, calculate(emptyList()).unusableReason)
+
+        val ended = calculate((-60..0 step 5).map { t -> hr(t, bpmAt(t)) })
+        assertEquals(HeartRateRecoveryReason.NO_HEART_RATE_AFTER_STOP, ended.unusableReason)
+
+        val rose = buildList {
+            for (t in -180..0 step 60) add(hr(t, 113))
+            add(hr(60, 115))
+            add(hr(120, 117))
+            add(hr(300, 94))
+        }
+        assertEquals(HeartRateRecoveryReason.STILL_MOVING, calculate(rose, observedMax = 130).unusableReason)
+
+        val noMinute = buildList {
+            for (t in -120..0 step 60) add(hr(t, 120))
+            add(hr(30, 98))
+            add(hr(210, 92))
+        }
+        assertEquals(HeartRateRecoveryReason.NO_ONE_MINUTE_VALUE, calculate(noMinute, observedMax = 130, explicitMax = 125).unusableReason)
+
+        val easy = (-60..300 step 5).map { t -> hr(t, if (t <= 0) 152L else (152L - t / 6).coerceIn(110L, 152L)) }
+        assertEquals(HeartRateRecoveryReason.EFFORT_TOO_LOW, calculate(easy).unusableReason)
+    }
 }
