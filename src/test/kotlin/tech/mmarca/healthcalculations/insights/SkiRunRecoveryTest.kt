@@ -99,7 +99,7 @@ class SkiRunRecoveryTest {
         val result = SkiRunRecovery.fromSegments(oneRun, trace(10 to 130, 14 to 130, 15 to 140, 16 to 140, 22 to 120)).single()
         assertTrue(Issue.HEART_RATE_ROSE in result.issues)
         assertEquals(Quality.UNUSABLE, result.quality)
-        assertEquals(-10L, result.oneMinuteDropBpm)
+        assertEquals(-5L, result.oneMinuteDropBpm)
     }
 
     @Test
@@ -121,7 +121,7 @@ class SkiRunRecoveryTest {
 
     @Test
     fun `a single sample behind the peak makes the run approximate`() {
-        val samples = trace(10 to 120, 13 to 120) + hr(13 * 60 + 50, 150) + trace(15 to 100, 22 to 90)
+        val samples = trace(10 to 120, 13 to 120) + hr(14 * 60, 150) + trace(15 to 100, 22 to 90)
         val result = SkiRunRecovery.fromSegments(oneRun, samples).single()
         assertEquals(Quality.APPROXIMATE, result.quality)
         assertTrue(Issue.PEAK_FROM_SINGLE_SAMPLE in result.issues)
@@ -157,5 +157,20 @@ class SkiRunRecoveryTest {
     @Test
     fun `a day without runs has no recovery`() {
         assertTrue(SkiRunRecovery.fromSegments(SkiSegments.Summary(listOf(segment(Type.LIFT, 0, 8))), trace(0 to 100, 8 to 100)).isEmpty())
+    }
+
+    @Test
+    fun `a peak just after the run's end counts, and the marks run from it`() {
+        // The heart rate keeps climbing for 20 s after the run's end, then falls on the lift.
+        val samples = trace(10 to 120, 14 to 120) +
+            listOf(hr(14 * 60 + 10, 130), hr(14 * 60 + 20, 140), hr(14 * 60 + 30, 135)) +
+            trace(15 to 120, 16 to 100, 22 to 90).filter { it.time.epochSecond - t0 / 1000 > 14 * 60 + 40 }
+        val result = SkiRunRecovery.fromSegments(oneRun, samples).single()
+        assertEquals(140L, result.peakBpm)
+        assertEquals(Instant.ofEpochMilli(t0).plusSeconds(14 * 60 + 20).toEpochMilli(), result.peakAtMillis)
+        // One minute after the peak (15:20) the trace is at 113.
+        assertEquals(result.peakBpm!! - result.markAt(Duration.ofMinutes(1))!!.heartRateBpm!!, result.oneMinuteDropBpm)
+        assertTrue(result.oneMinuteDropBpm!! > 0)
+        assertEquals(Quality.USABLE, result.quality)
     }
 }
