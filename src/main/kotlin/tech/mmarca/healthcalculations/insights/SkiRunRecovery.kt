@@ -9,7 +9,8 @@ import tech.mmarca.healthcalculations.model.HeartRateSample
  * skis come off, the wearer walks), so the guided one-minute test (HeartRateRecovery.kt) cannot read it.
  * The rest comes after every run instead: the skier sits on the lift for five to ten minutes. This reads
  * the fall of the heart rate over the first one and two minutes after a run, while the wearer rides the
- * lift that follows.
+ * lift that follows. The peak is the highest rate from 20 s before the run's end to 30 s after it, and
+ * the marks are counted from the peak.
  *
  * It is a seated, passive recovery, with the cold, the altitude and the lift's own movement on it. It is
  * not comparable to the one-minute value of the guided test or of a treadmill with a cool-down, and no
@@ -22,10 +23,17 @@ object SkiRunRecovery {
     val offsets: List<Duration> = listOf(Duration.ofMinutes(1), Duration.ofMinutes(2))
 
     /**
-     * The peak is the highest rate in this window before the run's end. The run's end is a whole minute
-     * (the segments are minutes), so the window is a little longer than the guided test's ten seconds.
+     * The peak is the highest rate from this long before the run's end to [peakWindowAfter] after it.
+     * The run's end is a whole minute (the segments are minutes), so the window is longer than the guided
+     * test's ten seconds.
      */
     val peakWindow: Duration = Duration.ofSeconds(20)
+
+    /**
+     * The heart rate lags the effort by some seconds, so on real runs the peak often lies just after the
+     * run's end (the lift's queue and boarding). The marks are counted from the peak, not from the end.
+     */
+    val peakWindowAfter: Duration = Duration.ofSeconds(30)
 
     /** How long after a run's end the lift may start and still count as the rest that follows it. */
     val maxLiftStartGap: Duration = Duration.ofSeconds(60)
@@ -76,6 +84,8 @@ object SkiRunRecovery {
         val marks: List<Mark>,
         val quality: Quality,
         val issues: Set<Issue>,
+        /** When the peak was, null without one. The marks are counted from it. */
+        val peakAtMillis: Long? = null,
     ) {
         val oneMinuteDropBpm: Long? get() = markAt(offsets[0])?.dropBpm
         val twoMinuteDropBpm: Long? get() = markAt(offsets[1])?.dropBpm
@@ -117,8 +127,11 @@ object SkiRunRecovery {
         if (maxHeartRateEstimated) issues += Issue.ESTIMATED_MAX_HEART_RATE
         val end = Instant.ofEpochMilli(run.endMillis)
 
-        val window = ordered.filter { !it.time.isBefore(end.minus(peakWindow)) && !it.time.isAfter(end) }
-        val peak = window.maxOfOrNull { it.beatsPerMinute }
+        val window = ordered.filter { !it.time.isBefore(end.minus(peakWindow)) && !it.time.isAfter(end.plus(peakWindowAfter)) }
+        // On a plateau the last sample: the fall starts there.
+        val peakSample = window.maxWithOrNull(compareBy({ it.beatsPerMinute }, { it.time }))
+        val peak = peakSample?.beatsPerMinute
+        val peakAt = peakSample?.time ?: end
         if (peak == null) issues += Issue.NO_HEART_RATE_SAMPLES
         if (window.size == 1) issues += Issue.PEAK_FROM_SINGLE_SAMPLE
 
@@ -128,7 +141,7 @@ object SkiRunRecovery {
         if (!followed) issues += Issue.NO_LIFT_FOLLOWED
 
         val marks = offsets.map { offset ->
-            val target = end.plus(offset)
+            val target = peakAt.plus(offset)
             val onLift = followed && liftEnd != null && !target.isAfter(liftEnd)
             val tolerance = heartRateRecoveryTolerances.getValue(offset)
             val sample = if (!onLift || peak == null) {
@@ -142,7 +155,7 @@ object SkiRunRecovery {
             Mark(offset, sample?.beatsPerMinute, if (sample != null && peak != null) peak - sample.beatsPerMinute else null)
         }
 
-        if (followed && liftEnd != null && liftEnd.isBefore(end.plus(offsets[0]))) issues += Issue.LIFT_TOO_SHORT
+        if (followed && liftEnd != null && liftEnd.isBefore(peakAt.plus(offsets[0]))) issues += Issue.LIFT_TOO_SHORT
         val first = marks[0]
         if (followed && peak != null && first.heartRateBpm == null && Issue.LIFT_TOO_SHORT !in issues) {
             issues += Issue.NO_HEART_RATE_SAMPLES
@@ -155,6 +168,6 @@ object SkiRunRecovery {
             Issue.PEAK_FROM_SINGLE_SAMPLE in issues -> Quality.APPROXIMATE
             else -> Quality.USABLE
         }
-        return RunRecovery(number, run.startMillis, run.endMillis, peak, marks, quality, issues)
+        return RunRecovery(number, run.startMillis, run.endMillis, peak, marks, quality, issues, peakSample?.time?.toEpochMilli())
     }
 }
