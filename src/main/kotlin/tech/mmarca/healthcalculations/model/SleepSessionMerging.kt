@@ -196,8 +196,19 @@ private fun mergedSleepStages(
     orderedSessions: List<SleepData>,
     maxGap: Duration,
 ): List<SleepStage> {
+    // A part without stages in a night that has some was slept as a whole: carry it as a sleeping
+    // stage, so the merged session's stages (and the duration read from them) do not drop it.
+    val anyStaged = orderedSessions.any { it.stages.isNotEmpty() }
     val stages = orderedSessions
-        .flatMap { it.stages }
+        .flatMap { session ->
+            session.stages.ifEmpty {
+                if (anyStaged && session.endTime.isAfter(session.startTime)) {
+                    listOf(SleepStage(session.startTime, session.endTime, SleepStage.STAGE_SLEEPING))
+                } else {
+                    emptyList()
+                }
+            }
+        }
         .distinctBy { stage -> Triple(stage.startTime, stage.endTime, stage.stageType) }
 
     if (stages.isEmpty()) return emptyList()
