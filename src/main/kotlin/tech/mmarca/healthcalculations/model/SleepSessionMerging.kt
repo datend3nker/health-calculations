@@ -12,9 +12,21 @@ private const val PARTIAL_NIGHT_SPAN_RATIO = 0.75
 // Short quiet wake/no-data gaps keep one night together.
 private val DEFAULT_SLEEP_SESSION_MERGE_GAP: Duration = Duration.ofMinutes(60)
 
+/**
+ * Merges the sessions of one person's sleep: the same source's sessions a short gap apart become one,
+ * and a night two sources both wrote stands once.
+ *
+ * [preferredSources] is the user's choice of source (the several package names one app can write
+ * under are one choice). When a preferred source's session and another source's overlap as a
+ * duplicate, the preferred one stands however long or rich the other is, and nothing of the other
+ * fills a stretch the preferred session marks awake. Sessions of other sources that overlap no
+ * preferred session stay, so a night the preferred source missed, or a nap, is still counted. Empty
+ * (the default) is the automatic choice: the richest session wins.
+ */
 fun mergeSleepSessions(
     sessions: List<SleepData>,
     maxGap: Duration = DEFAULT_SLEEP_SESSION_MERGE_GAP,
+    preferredSources: Set<String> = emptySet(),
 ): List<SleepData> {
     if (sessions.size < 2) return sessions.sortedByDescending { it.endTime }
 
@@ -44,7 +56,7 @@ fun mergeSleepSessions(
 
     return groups
         .map { group -> group.toMergedSleepSession(maxGap) }
-        .deduplicateOverlappingSleepSessions()
+        .deduplicateOverlappingSleepSessions(preferredSources)
         .sortedWith(compareByDescending<SleepData> { it.endTime }.thenByDescending { it.startTime }.thenBy { it.source })
 }
 
@@ -115,7 +127,7 @@ private fun List<SleepData>.toMergedSleepSession(maxGap: Duration): SleepData {
     )
 }
 
-private fun List<SleepData>.deduplicateOverlappingSleepSessions(): List<SleepData> {
+private fun List<SleepData>.deduplicateOverlappingSleepSessions(preferredSources: Set<String>): List<SleepData> {
     if (size < 2) return this
 
     var current = this
@@ -129,7 +141,7 @@ private fun List<SleepData>.deduplicateOverlappingSleepSessions(): List<SleepDat
                 if (duplicateIndex == -1) {
                     kept += session
                 } else {
-                    kept[duplicateIndex] = richerSleepSession(kept[duplicateIndex], session)
+                    kept[duplicateIndex] = richerSleepSession(kept[duplicateIndex], session, preferredSources)
                 }
             }
         if (kept.size == current.size) return kept
@@ -158,8 +170,11 @@ private fun SleepData.isDuplicateSleepSession(other: SleepData): Boolean {
  * estimate written before the night was over, and gives way however many stages it holds.
  * Between sessions that each cover the night, the richer one wins: a hypnogram over a span.
  * The spans, not [SleepData.durationMs]: apps differ on whether that counts time awake.
+ * A session of a [preferredSources] source beats one of another source before any of that.
  */
-private fun richerSleepSession(first: SleepData, second: SleepData): SleepData {
+private fun richerSleepSession(first: SleepData, second: SleepData, preferredSources: Set<String>): SleepData {
+    val firstPreferred = first.source in preferredSources
+    if (firstPreferred != (second.source in preferredSources)) return if (firstPreferred) first else second
     val firstSpanMs = first.spanMs()
     val secondSpanMs = second.spanMs()
     val longerSpanMs = maxOf(firstSpanMs, secondSpanMs)
