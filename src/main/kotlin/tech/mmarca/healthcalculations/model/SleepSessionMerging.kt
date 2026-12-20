@@ -18,31 +18,34 @@ fun mergeSleepSessions(
 ): List<SleepData> {
     if (sessions.size < 2) return sessions.sortedByDescending { it.endTime }
 
-    val groups = mutableListOf<List<SleepData>>()
-    val currentGroup = mutableListOf<SleepData>()
-
-    sessions
-        .sortedWith(compareBy<SleepData> { it.startTime }.thenBy { it.endTime })
-        .forEach { session ->
-            val currentEnd = currentGroup.maxOfOrNull { it.endTime }
-            if (
-                currentGroup.isEmpty() ||
-                (currentEnd != null && shouldMergeSleepSessions(currentGroup, currentEnd, session, maxGap))
-            ) {
-                currentGroup += session
-            } else {
-                groups += currentGroup.toList()
-                currentGroup.clear()
-                currentGroup += session
+    // Per source: another source's session starting between two of a source's segments must not
+    // keep them apart (OpenWatch 23:36-03:00 and 03:20-07:30 around a Samsung 00:30-04:00).
+    val groups = sessions.groupBy { it.source }.toSortedMap().values.flatMap { bySource ->
+        val sourceGroups = mutableListOf<List<SleepData>>()
+        val currentGroup = mutableListOf<SleepData>()
+        bySource
+            .sortedWith(compareBy<SleepData> { it.startTime }.thenBy { it.endTime })
+            .forEach { session ->
+                val currentEnd = currentGroup.maxOfOrNull { it.endTime }
+                if (
+                    currentGroup.isEmpty() ||
+                    (currentEnd != null && shouldMergeSleepSessions(currentGroup, currentEnd, session, maxGap))
+                ) {
+                    currentGroup += session
+                } else {
+                    sourceGroups += currentGroup.toList()
+                    currentGroup.clear()
+                    currentGroup += session
+                }
             }
-        }
-
-    if (currentGroup.isNotEmpty()) groups += currentGroup.toList()
+        if (currentGroup.isNotEmpty()) sourceGroups += currentGroup.toList()
+        sourceGroups
+    }
 
     return groups
         .map { group -> group.toMergedSleepSession(maxGap) }
         .deduplicateOverlappingSleepSessions()
-        .sortedByDescending { it.endTime }
+        .sortedWith(compareByDescending<SleepData> { it.endTime }.thenByDescending { it.startTime }.thenBy { it.source })
 }
 
 fun mergedSleepSessionComponentIds(id: String): List<String>? {
@@ -115,17 +118,23 @@ private fun List<SleepData>.toMergedSleepSession(maxGap: Duration): SleepData {
 private fun List<SleepData>.deduplicateOverlappingSleepSessions(): List<SleepData> {
     if (size < 2) return this
 
-    val kept = mutableListOf<SleepData>()
-    sortedWith(compareBy<SleepData> { it.startTime }.thenBy { it.endTime })
-        .forEach { session ->
-            val duplicateIndex = kept.indexOfFirst { existing -> existing.isDuplicateSleepSession(session) }
-            if (duplicateIndex == -1) {
-                kept += session
-            } else {
-                kept[duplicateIndex] = richerSleepSession(kept[duplicateIndex], session)
+    var current = this
+    // A winner that took over a slot may now duplicate another survivor: go until nothing changes.
+    while (true) {
+        val kept = mutableListOf<SleepData>()
+        current
+            .sortedWith(compareBy<SleepData> { it.startTime }.thenBy { it.endTime }.thenBy { it.source })
+            .forEach { session ->
+                val duplicateIndex = kept.indexOfFirst { existing -> existing.isDuplicateSleepSession(session) }
+                if (duplicateIndex == -1) {
+                    kept += session
+                } else {
+                    kept[duplicateIndex] = richerSleepSession(kept[duplicateIndex], session)
+                }
             }
-        }
-    return kept
+        if (kept.size == current.size) return kept
+        current = kept
+    }
 }
 
 private fun SleepData.isDuplicateSleepSession(other: SleepData): Boolean {
@@ -166,7 +175,10 @@ private fun richerSleepSession(first: SleepData, second: SleepData): SleepData {
 private fun SleepData.spanMs(): Long = Duration.between(startTime, endTime).toMillis().coerceAtLeast(0L)
 
 private fun SleepData.sleepRichnessScore(): Int =
-    stages.size.coerceAtMost(200) * 10 +
+    // Stages of sleep make a hypnogram; awake and out-of-bed segments alone (a phone's "away from the bed"
+    // marks) are not one and must not outweigh it by their count.
+    stages.count { it.stageType.isSleepingStage() }.coerceAtMost(200) * 10 +
+        stages.count { !it.stageType.isSleepingStage() }.coerceAtMost(20) +
         listOfNotNull(device, recordingMethod, clientRecordId, clientRecordVersion).size * 5 +
         (if (!title.isNullOrBlank()) 3 else 0) +
         (if (!notes.isNullOrBlank()) 3 else 0)
@@ -213,3 +225,6 @@ private fun mergedSleepStages(
         sessionEnd = orderedSessions.maxOf { it.endTime },
     )
 }
+
+private fun Int.isSleepingStage(): Boolean = this == SleepStage.STAGE_SLEEPING ||
+    this == SleepStage.STAGE_LIGHT || this == SleepStage.STAGE_DEEP || this == SleepStage.STAGE_REM
