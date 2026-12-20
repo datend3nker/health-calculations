@@ -85,6 +85,8 @@ data class SleepScoreEstimate(
     val usesSleepStages: Boolean = false,
     val usesExplicitAwakeStages: Boolean = false,
     val usesOvernightHrv: Boolean = false,
+    /** Hours [durationTarget]'s upper bound and ceiling were moved up for the sleep debt of the nights before. */
+    val sleepDebtBandExtraHours: Double = 0.0,
 ) {
     companion object {
         val NoData = SleepScoreEstimate()
@@ -222,6 +224,7 @@ fun calculateSleepScoreForDate(
         ageYears = ageYears,
         overnightHrv = overnightHrv,
         personalNeed = personalNeed,
+        sleepDebtMinutes = priorNightsSleepDebtMinutes(sessions, selectedDate, sleepWindow, zone, ageYears, personalNeed),
     )
 }
 
@@ -232,6 +235,7 @@ fun calculateSleepScore(
     ageYears: Int? = null,
     overnightHrv: OvernightHrvInput? = null,
     personalNeed: SleepNeedRange? = null,
+    sleepDebtMinutes: Double = 0.0,
 ): SleepScoreEstimate {
     session ?: return SleepScoreEstimate.NoData
     val timeInBedMs = Duration.between(session.startTime, session.endTime)
@@ -261,7 +265,8 @@ fun calculateSleepScore(
     val hasExplicitAwakeStages = session.stages.any { it.stageType.isAwakeStage() }
     val hasStagedArchitecture = session.stages.any { it.stageType.isDeepOrRemStage() }
 
-    val target = sleepDurationTargetForAge(ageYears).withPersonalNeed(personalNeed)
+    val debtExtraHours = sleepDebtBandExtraHours(sleepDebtMinutes)
+    val target = sleepDurationTargetForAge(ageYears).withPersonalNeed(personalNeed).withSleepDebtExtra(debtExtraHours)
     val durationPoints = durationPoints(sleepDurationMinutes / 60.0, target)
 
     val stagePercents = stagePercents(session, sleepDurationMs)
@@ -321,6 +326,7 @@ fun calculateSleepScore(
         usesSleepStages = hasSleepStages,
         usesExplicitAwakeStages = hasExplicitAwakeStages,
         usesOvernightHrv = usesOvernightHrv,
+        sleepDebtBandExtraHours = debtExtraHours,
     )
 }
 
