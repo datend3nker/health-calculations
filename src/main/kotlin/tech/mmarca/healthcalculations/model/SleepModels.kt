@@ -63,11 +63,15 @@ data class SleepReadData(
     val dailyAggregateDurations: List<DailySleepDuration> = emptyList(),
 )
 
-/** The union of slept intervals in ms, so overlapping survivors cannot sum past real time. */
+/**
+ * The union of slept intervals in ms, so overlapping sources cannot sum past real time and a
+ * stretch a staged session records as awake or out of bed is not counted. A session without
+ * stages (or whose stages hold no sleep) keeps its whole span. Time in bed is a different
+ * notion: it stays the span from the first start to the last end.
+ */
 fun sleepSessionsUnionMs(sessions: Iterable<SleepData>): Long {
     val intervals = sessions
-        .filter { it.endTime.isAfter(it.startTime) }
-        .map { it.startTime to it.endTime }
+        .flatMap { it.sleptIntervals() }
         .sortedBy { it.first }
     if (intervals.isEmpty()) return 0L
     var totalMs = 0L
@@ -83,6 +87,15 @@ fun sleepSessionsUnionMs(sessions: Iterable<SleepData>): Long {
         }
     }
     return totalMs + (currentEnd.toEpochMilli() - currentStart.toEpochMilli())
+}
+
+private fun SleepData.sleptIntervals(): List<Pair<Instant, Instant>> {
+    if (!endTime.isAfter(startTime)) return emptyList()
+    val slept = stages
+        .filter { it.stageType.isSleepDurationStage() && it.endTime.isAfter(it.startTime) }
+        .map { maxOf(it.startTime, startTime) to minOf(it.endTime, endTime) }
+        .filter { it.second.isAfter(it.first) }
+    return slept.ifEmpty { listOf(startTime to endTime) }
 }
 
 /**
