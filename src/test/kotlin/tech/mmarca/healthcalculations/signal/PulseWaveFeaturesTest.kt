@@ -184,4 +184,68 @@ class PulseWaveFeaturesTest {
         val d = PulseWaveFeatures.diagnose(t, v)
         assertTrue("${d.rejection} ${d.beatRejections}", d.beatRejections.isNotEmpty() || d.rejection == null)
     }
+
+    /**
+     * An upside-down window with a strong secondary wave after each systolic peak, as a real watch gives:
+     * the signal falls fast with each pulse and a dicrotic wave follows, so a detector run on the turned
+     * signal finds a second beat in each pulse. The period breathes by [breathing] around [periodMillis].
+     */
+    private fun dicroticInverted(
+        periodMillis: Double = 1_000.0,
+        breathing: Double = 0.04,
+        noise: Double = 0.0,
+    ): Pair<DoubleArray, DoubleArray> {
+        val random = Random(11)
+        val count = 60 * 25
+        val times = DoubleArray(count) { 1_000.0 + it * 40.0 }
+        var foot = 0.0
+        var nextFoot = periodMillis
+        val values = DoubleArray(count) { i ->
+            val t = i * 40.0
+            while (t >= nextFoot) {
+                foot = nextFoot
+                nextFoot += periodMillis * (1 + breathing * Math.sin(2 * PI * nextFoot / 5_000.0))
+            }
+            val phase = t - foot
+            val rise = 150.0
+            val shape = if (phase < rise) {
+                0.5 * (1 - cos(PI * phase / rise))
+            } else {
+                val after = phase - rise
+                exp(-after / 200.0) + 0.6 * exp(-((after - 230.0) * (after - 230.0)) / (2 * 60.0 * 60.0))
+            }
+            100_000.0 - 20_000.0 * shape + random.nextGaussian() * noise * 20_000.0
+        }
+        return times to values
+    }
+
+    @Test
+    fun `an upside-down pulse with a dicrotic wave is accepted and its interval is the heart's`() {
+        val (t, v) = dicroticInverted()
+        val d = PulseWaveFeatures.diagnose(t, v)
+        assertTrue("${d.rejection} ${d.detectedBeats} ${d.usableBeats} ${d.beatRejections}", d.upsideDown)
+        assertNull("${d.rejection} ${d.beatRejections} ${d.signalQuality}", d.rejection)
+        val w = d.window!!
+        assertTrue("${w.signalQuality}", w.signalQuality > 0.5)
+        assertEquals(w.detectedBeats, d.detectedBeats)
+        assertEquals(1_000.0, w.intervalMillis, 20.0)
+        assertTrue("${w.usableBeats} of ${w.detectedBeats}", w.usableBeats >= 0.8 * w.detectedBeats)
+        assertEquals(150.0, w.riseMillis, 45.0)
+    }
+
+    @Test
+    fun `caller beat times of an upside-down signal are its feet`() {
+        val (t, v) = dicroticInverted()
+        val feet = PpgBeats.detect(t, v)!!
+        val own = PulseWaveFeatures.diagnose(t, v)
+        val given = PulseWaveFeatures.diagnose(t, v, beatTimesMillis = feet)
+        assertNull(given.rejection)
+        assertEquals(own.window!!.intervalMillis, given.window!!.intervalMillis, 1e-9)
+    }
+
+    @Test
+    fun `an upside-down window of mostly noise is still rejected`() {
+        val (t, v) = dicroticInverted(noise = 3.0)
+        assertNull(PulseWaveFeatures.extract(t, v))
+    }
 }

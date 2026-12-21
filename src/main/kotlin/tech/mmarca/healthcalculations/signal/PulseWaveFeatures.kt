@@ -189,7 +189,9 @@ object PulseWaveFeatures {
      *
      * @param motionLevel the caller's own motion measure for the window (any unit), null if unknown.
      * @param maxMotionLevel the window is dropped when [motionLevel] is above this; null never drops.
-     * @param beatTimesMillis beat times from [PpgBeats.detect] when the caller already has them.
+     * @param beatTimesMillis beat times from [PpgBeats.detect] on [values] as they came, when the caller already
+     *   has them: the pulse peaks when the signal is upright, the feet (the maxima of a signal that falls with
+     *   each pulse) when it is upside down. Both ways [PpgBeats.detect] is run on [values], never on a turned copy.
      */
     fun extract(
         timesMillis: DoubleArray,
@@ -241,14 +243,18 @@ object PulseWaveFeatures {
         val inverted = isUpsideDown(x)
         upsideDown = inverted
         if (inverted) x = DoubleArray(x.size) { -x[it] }
-        // Beat times the caller found on the signal as it came are on the wrong edge when it is upside down.
-        val beatTimes = (if (inverted) null else beatTimesMillis)
-            ?: PpgBeats.detect(timesMillis, if (inverted) DoubleArray(values.size) { -values[it] } else values)
+        // Detection runs on the signal as it came, so it finds the same edge in both cases: the systolic
+        // peak when upright, the foot when upside down. A turned-around copy would let the dicrotic wave pass
+        // for a second beat. When upside down, each systolic peak is then the top of the turned signal
+        // between two feet, and the rhythm (median interval, regularity) is read from the feet.
+        val detected = beatTimesMillis ?: PpgBeats.detect(timesMillis, values)
             ?: return report(PulseWaveRejection.NO_RHYTHM)
-        if (beatTimes.size < 3) return report(PulseWaveRejection.NO_RHYTHM, detected = beatTimes.size)
-        val positions = DoubleArray(beatTimes.size) { (beatTimes[it] - timesMillis[0]) / STEP_MILLIS }
-        val medianInterval = (1 until positions.size).map { (positions[it] - positions[it - 1]) * STEP_MILLIS }
-            .medianOrNull() ?: return report(PulseWaveRejection.NO_RHYTHM, detected = beatTimes.size)
+        if (detected.size < 3) return report(PulseWaveRejection.NO_RHYTHM, detected = detected.size)
+        val rhythm = DoubleArray(detected.size) { (detected[it] - timesMillis[0]) / STEP_MILLIS }
+        val positions = if (inverted) peaksBetween(x, rhythm) else rhythm
+        if (positions.size < 3) return report(PulseWaveRejection.NO_RHYTHM, detected = detected.size)
+        val medianInterval = (1 until rhythm.size).map { (rhythm[it] - rhythm[it - 1]) * STEP_MILLIS }
+            .medianOrNull() ?: return report(PulseWaveRejection.NO_RHYTHM, detected = detected.size)
         val d2 = DoubleArray(x.size) { i ->
             if (i == 0 || i == x.size - 1) 0.0 else (x[i + 1] - 2 * x[i] + x[i - 1]) * SAMPLE_RATE * SAMPLE_RATE
         }
@@ -256,24 +262,24 @@ object PulseWaveFeatures {
             measureBeat(x, d2, positions[k - 1], positions[k], medianInterval, timesMillis[0], beatRejects)
         }
         val typicalAmplitude = measured.map { it.amplitude }.medianOrNull()
-            ?: return report(PulseWaveRejection.FEW_USABLE_BEATS, detected = positions.size, interval = medianInterval)
+            ?: return report(PulseWaveRejection.FEW_USABLE_BEATS, detected = rhythm.size, interval = medianInterval)
         val beats = measured.filter { it.amplitude >= MIN_AMPLITUDE_SHARE * typicalAmplitude }
         if (beats.size < MIN_USABLE_BEATS) {
             return report(
-                PulseWaveRejection.FEW_USABLE_BEATS, detected = positions.size, measured = measured.size,
+                PulseWaveRejection.FEW_USABLE_BEATS, detected = rhythm.size, measured = measured.size,
                 usable = beats.size, interval = medianInterval,
             )
         }
-        val quality = quality(beats.size, positions.size - 1, positions)
+        val quality = quality(beats.size, positions.size - 1, rhythm)
         if (quality < MIN_SIGNAL_QUALITY) {
             return report(
-                PulseWaveRejection.LOW_QUALITY, detected = positions.size, measured = measured.size,
+                PulseWaveRejection.LOW_QUALITY, detected = rhythm.size, measured = measured.size,
                 usable = beats.size, quality = quality, interval = medianInterval,
             )
         }
         val window = PulseWaveWindow(
             beats = beats,
-            detectedBeats = positions.size,
+            detectedBeats = rhythm.size,
             signalQuality = quality,
             motionLevel = motionLevel,
             intervalMillis = beats.map { it.intervalMillis }.median(),
@@ -283,7 +289,7 @@ object PulseWaveFeatures {
             augmentationProxy = beats.mapNotNull { it.augmentationProxy }.medianIfHalf(beats.size),
         )
         return report(
-            null, window, positions.size, measured.size, beats.size, quality, medianInterval,
+            null, window, rhythm.size, measured.size, beats.size, quality, medianInterval,
         )
     }
 
@@ -366,6 +372,16 @@ object PulseWaveFeatures {
         val from = (index - 1).coerceAtLeast(0)
         val to = (index + 1).coerceAtMost(x.size - 1)
         return (from..to).maxBy { x[it] }
+    }
+
+    /**
+     * The systolic peak between each two consecutive [feet] (positions in samples) of a turned-around signal:
+     * the highest sample after one foot up to the next, refined to a sub-sample position.
+     */
+    private fun peaksBetween(x: DoubleArray, feet: DoubleArray): DoubleArray = DoubleArray(feet.size - 1) { k ->
+        val from = (floor(feet[k]).toInt() + 1).coerceIn(0, x.size - 1)
+        val to = floor(feet[k + 1]).toInt().coerceIn(from, x.size - 1)
+        refine(x, (from..to).maxBy { x[it] }, minimum = false)
     }
 
     /** The extremum of the parabola through [i] and its neighbours, in samples. */
