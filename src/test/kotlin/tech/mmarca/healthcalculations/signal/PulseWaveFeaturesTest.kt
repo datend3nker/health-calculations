@@ -329,10 +329,18 @@ class PulseWaveFeaturesTest {
 
     @Test
     fun `more usable beats give more confidence`() {
-        val few = diag(window(seconds = 20, seed = 5))
-        val more = diag(window(seconds = 60, seed = 5))
-        if (few.window != null) assertTrue(few.signalQuality!! <= more.signalQuality!!)
-        assertEquals(1.0, more.confidence!!.count, 1e-9)
+        val few = diag(window(seconds = 30, seed = 5)).confidence!!
+        val more = diag(window(seconds = 60, seed = 5)).confidence!!
+        assertTrue("${few.count} ${more.count}", few.count < more.count)
+        assertEquals(1.0, more.count, 1e-9)
+    }
+
+    @Test
+    fun `the confidence does not depend on the unit the caller measures motion in`() {
+        val (t, v) = window(seconds = 60, seed = 5)
+        val a = PulseWaveFeatures.diagnose(t, v, motionLevel = 0.05, maxMotionLevel = 0.1).signalQuality!!
+        val b = PulseWaveFeatures.diagnose(t, v, motionLevel = 50.0, maxMotionLevel = 100.0).signalQuality!!
+        assertEquals(a, b, 1e-9)
     }
 
     @Test
