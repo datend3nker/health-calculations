@@ -289,7 +289,7 @@ object PulseWaveFeatures {
             augmentationProxy = beats.mapNotNull { it.augmentationProxy }.medianIfHalf(beats.size),
         )
         return report(
-            null, window, positions.size, measured.size, beats.size, quality, medianInterval,
+            null, window, rhythm.size, measured.size, beats.size, quality, medianInterval,
         )
     }
 

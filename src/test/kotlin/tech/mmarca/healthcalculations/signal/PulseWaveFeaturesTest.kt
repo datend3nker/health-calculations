@@ -227,6 +227,7 @@ class PulseWaveFeaturesTest {
         assertNull("${d.rejection} ${d.beatRejections} ${d.signalQuality}", d.rejection)
         val w = d.window!!
         assertTrue("${w.signalQuality}", w.signalQuality > 0.5)
+        assertEquals(w.detectedBeats, d.detectedBeats)
         assertEquals(1_000.0, w.intervalMillis, 20.0)
         assertTrue("${w.usableBeats} of ${w.detectedBeats}", w.usableBeats >= 0.8 * w.detectedBeats)
         assertEquals(150.0, w.riseMillis, 45.0)
