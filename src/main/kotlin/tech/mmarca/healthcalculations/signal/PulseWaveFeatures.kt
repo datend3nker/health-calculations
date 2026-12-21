@@ -37,8 +37,9 @@ class PulseBeat(
  * The pulse-wave features of one window: the usable [beats] and their medians.
  *
  * @property detectedBeats beats the detector found (before any was dropped).
- * @property signalQuality 0..1, the share of detected beats that gave a full set of base features times
- *   how regular their intervals are. A heuristic ranking, not a calibrated probability.
+ * @property signalQuality 0..1, the window's confidence ([PulseWaveConfidence.value]): how far the window can be
+ *   trusted as a measurement of the pulse wave. A heuristic ranking, not a calibrated probability; [reliability]
+ *   sorts it into good and low, and the stored name is kept for the rows already written.
  * @property motionLevel the caller's motion measure for the window, null when it had none.
  * The medians are over the beats that have the feature, null with fewer than half of the usable beats.
  */
@@ -54,6 +55,68 @@ class PulseWaveWindow(
     val augmentationProxy: Double?,
 ) {
     val usableBeats: Int get() = beats.size
+
+    /** [signalQuality] under its meaning: 0..1. */
+    val confidence: Double get() = signalQuality
+
+    /** The same as a whole percent, for display. */
+    val confidencePercent: Int get() = PulseWaveConfidence.percent(signalQuality)
+
+    val reliability: PulseWaveReliability get() = PulseWaveReliability.of(signalQuality)
+}
+
+/** How far a window is to be trusted, from its confidence. */
+enum class PulseWaveReliability {
+    /** At or above [PulseWaveFeatures.HIGH_CONFIDENCE]. */
+    HIGH,
+
+    /** At or above [PulseWaveFeatures.GOOD_CONFIDENCE]: usable for the comparison with a cuff. */
+    MEDIUM,
+
+    /** Below [PulseWaveFeatures.GOOD_CONFIDENCE]: reported with its confidence, but not used for the comparison. */
+    LOW,
+    ;
+
+    companion object {
+        fun of(confidence: Double): PulseWaveReliability = when {
+            confidence >= PulseWaveFeatures.HIGH_CONFIDENCE -> HIGH
+            confidence >= PulseWaveFeatures.GOOD_CONFIDENCE -> MEDIUM
+            else -> LOW
+        }
+    }
+}
+
+/**
+ * How far one window can be trusted, 0..1, as the product of six factors that each lie in 0..1 (one weak factor
+ * lowers the whole, which is the point):
+ *  - [usableShare]: the square of usable beats over the beats the detector found between its pulses, so a window whose
+ *    beats half fail the per-beat gates is paid for twice;
+ *  - [regularity]: 1 minus the robust spread of the intervals (1.4826 x the median absolute deviation over the median)
+ *    over [PulseWaveFeatures.ROBUST_IRREGULAR_CV]. The median and the deviation about it are not moved by a single
+ *    interval that is a mis-detection, where the standard deviation was;
+ *  - [cleanliness]: 1 minus four times the share of intervals further than the beat tolerance from the median, so the
+ *    outliers the regularity forgives are still paid for, but by their number, not by their size;
+ *  - [motion]: 1 at rest down to 0.5 at the caller's own motion limit, or [PulseWaveFeatures.MOTION_SCALE] m/s² without one (1 when the caller had no level);
+ *  - [count]: 0.7 with [PulseWaveFeatures.MIN_USABLE_BEATS] usable beats up to 1 with [PulseWaveFeatures.FULL_COUNT_BEATS];
+ *  - [polarity]: how sure it is which way the sensor's signal points (the skew of its steps, which is far from zero for a
+ *    pulse that rises fast and falls slowly); 1 from [PulseWaveFeatures.CERTAIN_SKEW] on, down to 0 at a symmetric signal.
+ */
+class PulseWaveConfidence(
+    val usableShare: Double,
+    val regularity: Double,
+    val cleanliness: Double,
+    val motion: Double,
+    val count: Double,
+    val polarity: Double,
+) {
+    val value: Double
+        get() = (usableShare * regularity * cleanliness * motion * count * polarity).coerceIn(0.0, 1.0)
+
+    val percent: Int get() = percent(value)
+
+    companion object {
+        fun percent(confidence: Double): Int = (confidence.coerceIn(0.0, 1.0) * 100).roundToInt()
+    }
 }
 
 /** Why [PulseWaveFeatures.diagnose] returned no window. */
@@ -73,7 +136,7 @@ enum class PulseWaveRejection {
     /** Fewer than [PulseWaveFeatures.MIN_USABLE_BEATS] beats kept their base features and their height. */
     FEW_USABLE_BEATS,
 
-    /** The window's quality is below [PulseWaveFeatures.MIN_SIGNAL_QUALITY]. */
+    /** The window's confidence is below [PulseWaveFeatures.MIN_CONFIDENCE]: it is not a pulse signal worth reporting. */
     LOW_QUALITY,
 }
 
@@ -97,7 +160,8 @@ enum class BeatRejection {
  * @property detectedBeats beats the detector found (0 when it did not run).
  * @property measuredBeats beats that gave their base features.
  * @property usableBeats measured beats that also passed the amplitude filter.
- * @property signalQuality null when it was not computed.
+ * @property signalQuality the window's confidence, null when it was not computed.
+ * @property confidence its parts, null when it was not computed.
  * @property medianIntervalMillis the detected beats' median interval, null when not computed.
  * @property beatRejections per reason, the beats dropped (only non-zero counts).
  * @property upsideDown the sensor's signal fell with each pulse and was turned around before measuring.
@@ -115,6 +179,7 @@ class PulseWaveDiagnosis(
     val medianIntervalMillis: Double?,
     val beatRejections: Map<BeatRejection, Int>,
     val upsideDown: Boolean = false,
+    val confidence: PulseWaveConfidence? = null,
 )
 
 /**
@@ -153,11 +218,35 @@ object PulseWaveFeatures {
     /** Fewest usable beats for a window; the detector drops 5 s at each end, so a 30 s window at rest keeps about 20 to 30. */
     const val MIN_USABLE_BEATS = 12
 
-    /** Below this [PulseWaveWindow.signalQuality] the window is dropped. */
-    const val MIN_SIGNAL_QUALITY = 0.5
+    /** App heuristic: from this [PulseWaveWindow.signalQuality] (the confidence) a window is good: the cuff comparison uses it. */
+    const val GOOD_CONFIDENCE = 0.5
+
+    /** App heuristic: from this confidence a window is high, in words. */
+    const val HIGH_CONFIDENCE = 0.75
+
+    /** App heuristic: below this confidence the window is dropped as no pulse signal: the one hard rejection for quality. */
+    const val MIN_CONFIDENCE = 0.1
+
+    /** App heuristic: usable beats from which the beat count adds nothing to the confidence. */
+    const val FULL_COUNT_BEATS = 30
+
+    /** App heuristic: the robust interval spread (over the median) at which the regularity factor reaches zero. */
+    const val ROBUST_IRREGULAR_CV = 0.4
+
+    /** App heuristic: the motion level, m/s², at which the motion factor is 0.5, when the caller gave no limit of its own (else that limit). */
+    const val MOTION_SCALE = 0.3
+
+    /** App heuristic: the skew of the sensor's steps from which its polarity counts as certain. */
+    const val CERTAIN_SKEW = 0.6
 
     private const val STEP_MILLIS = 1000.0 / PpgBeats.SAMPLE_RATE_HZ
     private const val SAMPLE_RATE = PpgBeats.SAMPLE_RATE_HZ
+
+    /** App heuristic: what each outlier interval costs the cleanliness: four times its share of the intervals. */
+    private const val OUTLIER_WEIGHT = 4.0
+
+    /** The standard deviation of a normal distribution over its median absolute deviation. */
+    private const val MAD_TO_SD = 1.4826
 
     private const val MIN_INTERVAL_MILLIS = 300.0
     private const val MAX_INTERVAL_MILLIS = 2_000.0
@@ -179,9 +268,6 @@ object PulseWaveFeatures {
 
     /** c is looked for until this share of the interval past the peak. */
     private const val C_SEARCH_SHARE = 0.5
-
-    /** Interval variation (standard deviation over median) at which the regularity factor reaches zero. */
-    private const val IRREGULAR_CV = 0.25
 
     /**
      * The features of a window of raw PPG, or null when it is too noisy, too short, has a gap over
@@ -225,12 +311,12 @@ object PulseWaveFeatures {
             detected: Int = 0,
             measured: Int = 0,
             usable: Int = 0,
-            quality: Double? = null,
+            confidence: PulseWaveConfidence? = null,
             interval: Double? = null,
         ) = PulseWaveDiagnosis(
-            window, rejection, timesMillis.size, span, longestGap, detected, measured, usable, quality, interval,
+            window, rejection, timesMillis.size, span, longestGap, detected, measured, usable, confidence?.value, interval,
             BeatRejection.entries.associateWith { beatRejects[it.ordinal] }.filterValues { it > 0 },
-            upsideDown,
+            upsideDown, confidence,
         )
         if (motionLevel != null && maxMotionLevel != null && motionLevel > maxMotionLevel) {
             return report(PulseWaveRejection.MOTION)
@@ -240,7 +326,8 @@ object PulseWaveFeatures {
         // A sensor may report light absorbed (it falls with each pulse) or light returned (it rises); the
         // beat is the rise either way. Decide by which edge is steeper, and turn the signal around if the
         // falling one is.
-        val inverted = isUpsideDown(x)
+        val skew = stepSkew(x)
+        val inverted = skew < 0
         upsideDown = inverted
         if (inverted) x = DoubleArray(x.size) { -x[it] }
         // Detection runs on the signal as it came, so it finds the same edge in both cases: the systolic
@@ -270,17 +357,17 @@ object PulseWaveFeatures {
                 usable = beats.size, interval = medianInterval,
             )
         }
-        val quality = quality(beats.size, positions.size - 1, rhythm)
-        if (quality < MIN_SIGNAL_QUALITY) {
+        val confidence = confidence(beats.size, positions.size - 1, rhythm, motionLevel, maxMotionLevel, skew)
+        if (confidence.value < MIN_CONFIDENCE) {
             return report(
                 PulseWaveRejection.LOW_QUALITY, detected = rhythm.size, measured = measured.size,
-                usable = beats.size, quality = quality, interval = medianInterval,
+                usable = beats.size, confidence = confidence, interval = medianInterval,
             )
         }
         val window = PulseWaveWindow(
             beats = beats,
             detectedBeats = rhythm.size,
-            signalQuality = quality,
+            signalQuality = confidence.value,
             motionLevel = motionLevel,
             intervalMillis = beats.map { it.intervalMillis }.median(),
             riseMillis = beats.map { it.riseMillis }.median(),
@@ -289,35 +376,44 @@ object PulseWaveFeatures {
             augmentationProxy = beats.mapNotNull { it.augmentationProxy }.medianIfHalf(beats.size),
         )
         return report(
-            null, window, rhythm.size, measured.size, beats.size, quality, medianInterval,
+            null, window, rhythm.size, measured.size, beats.size, confidence, medianInterval,
         )
     }
 
     /**
-     * True when the signal's steepest edges fall: a pulse rises faster than it decays, so the first
-     * difference of a right-way-up pulse train is skewed to the positive side, of an upside-down one to
-     * the negative. Needs a rhythm to say anything; a flat or noise-only signal reads as right way up.
+     * The skew of the signal's first difference. A pulse rises faster than it decays, so it is positive for a
+     * right-way-up pulse train and negative for an upside-down one; its size says how sure that is. Needs a rhythm to
+     * say anything; a flat signal reads as 0, which is taken as right way up.
      */
-    private fun isUpsideDown(x: DoubleArray): Boolean {
-        if (x.size < 3) return false
+    private fun stepSkew(x: DoubleArray): Double {
+        if (x.size < 3) return 0.0
         val d = DoubleArray(x.size - 1) { x[it + 1] - x[it] }
         val mean = d.average()
         val variance = d.sumOf { (it - mean) * (it - mean) } / d.size
-        if (variance <= 0.0) return false
-        val skew = d.sumOf { (it - mean) * (it - mean) * (it - mean) } / d.size / (variance * sqrt(variance))
-        return skew < 0
+        if (variance <= 0.0) return 0.0
+        return d.sumOf { (it - mean) * (it - mean) * (it - mean) } / d.size / (variance * sqrt(variance))
     }
 
     private fun List<Double>.median(): Double = checkNotNull(medianOrNull())
 
     private fun List<Double>.medianIfHalf(of: Int): Double? = if (size * 2 >= of) medianOrNull() else null
 
-    private fun quality(usable: Int, pairs: Int, positions: DoubleArray): Double {
+    private fun confidence(usable: Int, pairs: Int, positions: DoubleArray, motionLevel: Double?, maxMotionLevel: Double?, skew: Double): PulseWaveConfidence {
+        // The caller's unit: the limit it dropped by when it gave one, otherwise m/s².
+        val motionScale = maxMotionLevel?.takeIf { it > 0.0 } ?: MOTION_SCALE
         val intervals = (1 until positions.size).map { positions[it] - positions[it - 1] }
-        val mean = intervals.average()
-        val sd = sqrt(intervals.sumOf { (it - mean) * (it - mean) } / intervals.size)
-        val regularity = (1.0 - (sd / mean) / IRREGULAR_CV).coerceIn(0.0, 1.0)
-        return usable.toDouble() / pairs * regularity
+        val median = intervals.median()
+        val deviation = intervals.map { abs(it - median) }.median()
+        val regularity = (1.0 - (MAD_TO_SD * deviation / median) / ROBUST_IRREGULAR_CV).coerceIn(0.0, 1.0)
+        val outliers = intervals.count { abs(it - median) > INTERVAL_TOLERANCE * median }.toDouble() / intervals.size
+        return PulseWaveConfidence(
+            usableShare = (usable.toDouble() / pairs).coerceIn(0.0, 1.0).let { it * it },
+            regularity = regularity,
+            cleanliness = (1.0 - OUTLIER_WEIGHT * outliers).coerceIn(0.0, 1.0),
+            motion = motionLevel?.let { 1.0 - 0.5 * (it / motionScale).coerceIn(0.0, 1.0) } ?: 1.0,
+            count = 0.7 + 0.3 * ((usable - MIN_USABLE_BEATS).toDouble() / (FULL_COUNT_BEATS - MIN_USABLE_BEATS)).coerceIn(0.0, 1.0),
+            polarity = (abs(skew) / CERTAIN_SKEW).coerceIn(0.0, 1.0),
+        )
     }
 
     /** The beat that ends at [peak] (a position in samples), or null when its base features do not hold. */

@@ -248,4 +248,106 @@ class PulseWaveFeaturesTest {
         val (t, v) = dicroticInverted(noise = 3.0)
         assertNull(PulseWaveFeatures.extract(t, v))
     }
+
+    private fun diag(w: Pair<DoubleArray, DoubleArray>) = PulseWaveFeatures.diagnose(w.first, w.second)
+
+    /** A 60 s window whose every [every]th beat (none when 0) comes [shiftMillis] late, so two intervals are off. */
+    private fun irregular(every: Int, shiftMillis: Double): Pair<DoubleArray, DoubleArray> {
+        val feet = ArrayList<Double>()
+        var at = 500.0
+        var n = 0
+        while (at < 62_000.0) {
+            feet += at + if (every > 0 && n % every == 7 % every) shiftMillis else 0.0
+            at += 800.0
+            n++
+        }
+        val times = DoubleArray(1_500) { 1_000.0 + it * 40.0 }
+        val values = DoubleArray(times.size) { i ->
+            val t = times[i]
+            val foot = feet.lastOrNull { it <= t } ?: -1e9
+            100_000.0 + 20_000.0 * pulse(t - foot, 200.0, 250.0) + 300.0 * Math.sin(t / 4_000.0)
+        }
+        return times to values
+    }
+
+    private fun confidenceWithShifted(every: Int, shiftMillis: Double, motion: Double? = null) =
+        irregular(every, shiftMillis).let { (t, v) -> PulseWaveFeatures.diagnose(t, v, motionLevel = motion) }
+
+    @Test
+    fun `a clean window has a high confidence in whole percent`() {
+        val (t, v) = window(seconds = 60)
+        val w = PulseWaveFeatures.diagnose(t, v).window!!
+        assertTrue("${w.confidence}", w.confidence >= PulseWaveFeatures.HIGH_CONFIDENCE)
+        assertEquals(PulseWaveReliability.HIGH, w.reliability)
+        assertEquals((w.confidence * 100).toInt().toDouble(), w.confidencePercent.toDouble(), 1.0)
+        assertEquals(w.signalQuality, w.confidence, 0.0)
+    }
+
+    @Test
+    fun `a clean upside-down window with a dicrotic wave is as confident as the right way up one`() {
+        val d = diag(dicroticInverted())
+        assertTrue(d.upsideDown)
+        assertTrue("${d.signalQuality}", d.signalQuality!! >= PulseWaveFeatures.GOOD_CONFIDENCE)
+        assertEquals(1.0, d.confidence!!.polarity, 1e-9)
+    }
+
+    @Test
+    fun `one outlier interval leaves the window good`() {
+        val clean = confidenceWithShifted(every = 0, shiftMillis = 0.0).window!!
+        val single = confidenceWithShifted(every = 40, shiftMillis = 400.0)
+        assertNull("${single.rejection}", single.rejection)
+        assertTrue("${single.signalQuality}", single.signalQuality!! >= PulseWaveFeatures.GOOD_CONFIDENCE)
+        assertTrue(single.signalQuality!! < clean.confidence)
+    }
+
+    @Test
+    fun `many outlier intervals give a low confidence that is reported, not dropped`() {
+        val many = confidenceWithShifted(every = 3, shiftMillis = 300.0)
+        val few = confidenceWithShifted(every = 12, shiftMillis = 300.0)
+        val clean = confidenceWithShifted(every = 0, shiftMillis = 0.0)
+        assertTrue("${many.signalQuality} ${many.rejection}", many.rejection != null || many.window!!.reliability == PulseWaveReliability.LOW)
+        assertTrue("${few.signalQuality} < ${clean.signalQuality}", few.signalQuality!! < clean.signalQuality!!)
+        assertTrue(many.signalQuality!! < few.signalQuality!!)
+    }
+
+    @Test
+    fun `noise lowers the confidence`() {
+        val clean = diag(window(seconds = 60, seed = 5)).signalQuality!!
+        val noisy = diag(window(seconds = 60, seed = 5, noise = 0.12))
+        assertTrue("${noisy.rejection} ${noisy.signalQuality}", noisy.signalQuality == null || noisy.signalQuality!! < clean)
+    }
+
+    @Test
+    fun `motion lowers the confidence without rejecting a window under the limit`() {
+        val (t, v) = window(seconds = 60, seed = 5)
+        val still = PulseWaveFeatures.diagnose(t, v, motionLevel = 0.0, maxMotionLevel = 0.5)
+        val moving = PulseWaveFeatures.diagnose(t, v, motionLevel = 0.3, maxMotionLevel = 0.5)
+        assertNull(moving.rejection)
+        assertTrue(moving.signalQuality!! < still.signalQuality!!)
+        assertEquals(PulseWaveRejection.MOTION, PulseWaveFeatures.diagnose(t, v, motionLevel = 0.6, maxMotionLevel = 0.5).rejection)
+    }
+
+    @Test
+    fun `more usable beats give more confidence`() {
+        val few = diag(window(seconds = 30, seed = 5)).confidence!!
+        val more = diag(window(seconds = 60, seed = 5)).confidence!!
+        assertTrue("${few.count} ${more.count}", few.count < more.count)
+        assertEquals(1.0, more.count, 1e-9)
+    }
+
+    @Test
+    fun `the confidence does not depend on the unit the caller measures motion in`() {
+        val (t, v) = window(seconds = 60, seed = 5)
+        val a = PulseWaveFeatures.diagnose(t, v, motionLevel = 0.05, maxMotionLevel = 0.1).signalQuality!!
+        val b = PulseWaveFeatures.diagnose(t, v, motionLevel = 50.0, maxMotionLevel = 100.0).signalQuality!!
+        assertEquals(a, b, 1e-9)
+    }
+
+    @Test
+    fun `the reliability follows the thresholds`() {
+        assertEquals(PulseWaveReliability.HIGH, PulseWaveReliability.of(0.75))
+        assertEquals(PulseWaveReliability.MEDIUM, PulseWaveReliability.of(0.62))
+        assertEquals(PulseWaveReliability.LOW, PulseWaveReliability.of(0.49))
+        assertEquals(62L, PulseWaveConfidence.percent(0.619).toLong())
+    }
 }
