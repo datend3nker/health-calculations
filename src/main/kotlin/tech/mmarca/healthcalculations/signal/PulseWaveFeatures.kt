@@ -208,6 +208,10 @@ class PulseWaveDiagnosis(
  *    needs the waves d and e, which are one or two samples wide at 25 Hz. This keeps a, b and c only:
  *    [PulseBeat.bOverA] and (b - c) / a. It is a shape number, not an arterial-stiffness measurement.
  *  - The amplitude is in the sensor's units; no feature here depends on its scale.
+ *  - Evidence: the second derivative of the finger PPG and its b/a ratio (Takazawa et al., Hypertension 1998;32:365,
+ *    doi:10.1161/01.hyp.32.2.365; Millasseau et al., J Hypertens 2006;24:1449, doi:10.1097/01.hjh.0000239277.05068.87).
+ *    Those are finger PPG at high sampling rates; no validation from 25 Hz wrist PPG was found. App heuristic:
+ *    no published source for the constants here (the 8 Hz low-pass, the beat bounds, the confidence score).
  *
  * Pure; one window is some tens of thousands of operations.
  */

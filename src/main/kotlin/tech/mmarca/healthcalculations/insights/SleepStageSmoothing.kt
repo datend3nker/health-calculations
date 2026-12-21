@@ -23,6 +23,9 @@ package tech.mmarca.healthcalculations.insights
  * trees put 14 minutes of awake in the middle of a night in three stretches.
  * A minute with no stage ([EstimatedStage.UNKNOWN], the watch was not worn) is never changed and
  * never voted on: a run does not join across it.
+ *
+ * App heuristic: no published source for the 3-minute minima, the 1-minute awake minimum or the vote;
+ * AASM scores one stage per 30 s epoch and sets no minimum stage bout.
  */
 internal object SleepStageSmoothing {
     /** Off at the wearer's wish (it was on, with 5). */

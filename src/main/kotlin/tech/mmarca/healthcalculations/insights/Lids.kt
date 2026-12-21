@@ -1,7 +1,7 @@
 package tech.mmarca.healthcalculations.insights
 
 /**
- * Locomotor Inactivity During Sleep (Winnebeck and colleagues 2018): a
+ * Locomotor Inactivity During Sleep (Winnebeck and colleagues 2018, Curr Biol 28:49, doi:10.1016/j.cub.2017.11.063): a
  * non-linear conversion of wrist activity, `100 / (activity + 1)`, that
  * runs from near zero when the wrist moves to 100 when it is still, and
  * once smoothed over half an hour rises and falls with the ultradian
