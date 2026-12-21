@@ -12,7 +12,8 @@ enum class CuffEstimateFeature { INTERVAL, RISE, WIDTH, B_OVER_A, AUGMENTATION, 
  *
  * @property cuffAtMillis when the cuff reading was taken; the identity of the reading, so a reading counts once.
  * @property gapMillis the distance of the window's middle from the cuff reading.
- * @property signalQuality 0..1, [PulseWaveFeatures]' quality.
+ * @property signalQuality 0..1, the window's confidence ([PulseWaveWindow.confidence]); a window below
+ *   [PulseWaveFeatures.GOOD_CONFIDENCE] is kept but not used.
  * @property motionLevel the window's accelerometer spread in m/s², null when the watch had no reading.
  */
 class CuffEstimateSample(
@@ -104,7 +105,7 @@ data class CuffEstimateResult(
  * two of [CuffEstimateFeature], predicts a cuff reading it has not seen better than the constant mean of the other readings.
  *
  * The pairs are filtered first ([MAX_GAP_MILLIS], [PulseWaveFeatures.MIN_USABLE_BEATS],
- * [PulseWaveFeatures.MIN_SIGNAL_QUALITY], [MAX_MOTION_LEVEL]); fewer than [MIN_PAIRS] left is
+ * [PulseWaveFeatures.GOOD_CONFIDENCE], [MAX_MOTION_LEVEL]); fewer than [MIN_PAIRS] left is
  * [CuffEstimateStatus.NOT_ENOUGH_PAIRS]. Only features present in every remaining pair are candidates. The
  * model is leave-one-out cross-validated, and the choice among the candidate lines is made inside each fold
  * so picking the best of many does not flatter the result. It is [CuffEstimateStatus.VALIDATED] only when, for
@@ -133,7 +134,7 @@ object CuffEstimateValidation {
     fun usable(sample: CuffEstimateSample): Boolean =
         sample.gapMillis <= MAX_GAP_MILLIS &&
             sample.usableBeats >= PulseWaveFeatures.MIN_USABLE_BEATS &&
-            sample.signalQuality >= PulseWaveFeatures.MIN_SIGNAL_QUALITY &&
+            sample.signalQuality >= PulseWaveFeatures.GOOD_CONFIDENCE &&
             (sample.motionLevel?.let { it <= MAX_MOTION_LEVEL } ?: true)
 
     fun validate(samples: List<CuffEstimateSample>): CuffEstimateResult {
