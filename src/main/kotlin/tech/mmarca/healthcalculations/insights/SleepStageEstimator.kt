@@ -88,7 +88,7 @@ data class SleepEstimatorConfig(
 /**
  * Estimates one night of sleep from per-minute movement and heart rate, for
  * watches that leave staging to the vendor's servers. Sleep/wake follows
- * actigraphy practice (Cole-Kripke weights, Webster rescoring); stages
+ * actigraphy practice (Cole-Kripke weights, Cole et al. 1992, Sleep 15:461, doi:10.1093/sleep/15.5.461; Webster rescoring); stages
  * follow heart rate against its own slow baseline, its variability, and
  * time-of-night priors. Pure and deterministic: the same minutes always
  * give the same night, so a night can be re-estimated as files arrive.

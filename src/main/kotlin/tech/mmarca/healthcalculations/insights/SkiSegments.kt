@@ -8,7 +8,8 @@ package tech.mmarca.healthcalculations.insights
  * chairlift gains 10 to 100 m a minute, a wearer on foot far less and with a step for each stride. A
  * run is what follows a lift: the wearer comes down. Every constant here is an app heuristic, with no
  * published source, set against one day on a ski area's lifts that ran 4 to 12 minutes and gained 5 to
- * 100 m a minute.
+ * 100 m a minute. Skiing against lift and rest can be told apart from smartphone sensors (Azadi et al.,
+ * Sensors 2022;22:5922, doi:10.3390/s22155922, IMU not barometer): the idea, not these thresholds.
  *
  * What a minute cannot tell: a lift in two sections whose change takes under two minutes reads as one
  * lift, and a lift that stops for the wearer to board reads as one. Unknown is not zero: a run's drop is

@@ -124,6 +124,10 @@ data class PhysiologicalStressEstimate(
  * A 0–100 stress score: HRV and resting heart rate against the personal
  * baseline, plus training, sleep and other context. Weights, thresholds and
  * levels: app heuristic, not validated. Not a clinical stress measure.
+ *
+ * Evidence, concept only: heart rate and HRV change under acute mental stress (Castaldo et al. 2019,
+ * BMC Med Inform Decis Mak 19:12, PMID 30654799, 42 students, exam stress). No published source for this
+ * score, its weights, thresholds or levels.
  */
 fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate {
     var rawScore = 32
