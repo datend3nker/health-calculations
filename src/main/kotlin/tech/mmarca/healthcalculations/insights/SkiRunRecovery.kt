@@ -69,6 +69,24 @@ object SkiRunRecovery {
         ESTIMATED_MAX_HEART_RATE,
     }
 
+    /** Why a run has no drop to show, the most basic reason first. An app words it; see [RunRecovery.unavailable]. */
+    enum class Unavailable {
+        /** No heart rate at the run's end, so there is no peak to fall from. */
+        NO_HEART_RATE_AT_RUN_END,
+
+        /** No lift started within [maxLiftStartGap] of the run's end: the wearer walked, skated or stopped. */
+        NO_LIFT_FOLLOWED,
+
+        /** The lift ended before the one-minute mark. */
+        LIFT_TOO_SHORT,
+
+        /** The heart rate on the lift was not below the peak: the wearer still moved. */
+        HEART_RATE_ROSE,
+
+        /** The lift was long enough but no sample fell near the one-minute mark. */
+        NO_HEART_RATE_AT_ONE_MINUTE,
+    }
+
     /** One mark; [heartRateBpm] and [dropBpm] are null when no sample on the lift fell within tolerance. */
     data class Mark(val offset: Duration, val heartRateBpm: Long?, val dropBpm: Long?)
 
@@ -94,6 +112,17 @@ object SkiRunRecovery {
 
         /** Whether the run has a drop to report and show. */
         val isUsable: Boolean get() = quality != Quality.UNUSABLE && oneMinuteDropBpm != null
+
+        /** Why the run has no drop to show, or null when it has one. */
+        val unavailable: Unavailable?
+            get() = when {
+                isUsable -> null
+                peakBpm == null -> Unavailable.NO_HEART_RATE_AT_RUN_END
+                Issue.NO_LIFT_FOLLOWED in issues -> Unavailable.NO_LIFT_FOLLOWED
+                Issue.LIFT_TOO_SHORT in issues -> Unavailable.LIFT_TOO_SHORT
+                Issue.HEART_RATE_ROSE in issues -> Unavailable.HEART_RATE_ROSE
+                else -> Unavailable.NO_HEART_RATE_AT_ONE_MINUTE
+            }
     }
 
     /**

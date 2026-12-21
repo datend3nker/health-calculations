@@ -81,8 +81,8 @@ private val cooldownLookback: Duration = Duration.ofSeconds(60)
  * uncertainty. 22 bpm is the ~95% interval of the age formula; a known
  * maximum gets a tighter band.
  */
-private const val estimatedMaxNearBandBpm = 22
-private const val knownMaxNearBandBpm = 10
+internal const val estimatedMaxNearBandBpm = 22
+internal const val knownMaxNearBandBpm = 10
 
 /**
  * A shorter trailing rest segment is an inter-set breather. The app writes a
