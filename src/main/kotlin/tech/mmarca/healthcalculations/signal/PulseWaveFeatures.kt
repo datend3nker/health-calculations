@@ -115,7 +115,11 @@ class PulseWaveConfidence(
     val percent: Int get() = percent(value)
 
     companion object {
-        fun percent(confidence: Double): Int = (confidence.coerceIn(0.0, 1.0) * 100).roundToInt()
+        /**
+         * The whole percent of [confidence], cut off and not rounded: 49.6 % is 49 and still low, so a percent never
+         * reads as good or high when the confidence itself is not ([PulseWaveReliability.of] on percent / 100 agrees).
+         */
+        fun percent(confidence: Double): Int = floor(confidence.coerceIn(0.0, 1.0) * 100 + 1e-9).toInt()
     }
 }
 

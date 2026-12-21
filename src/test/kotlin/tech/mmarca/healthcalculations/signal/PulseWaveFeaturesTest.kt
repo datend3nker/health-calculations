@@ -348,6 +348,12 @@ class PulseWaveFeaturesTest {
         assertEquals(PulseWaveReliability.HIGH, PulseWaveReliability.of(0.75))
         assertEquals(PulseWaveReliability.MEDIUM, PulseWaveReliability.of(0.62))
         assertEquals(PulseWaveReliability.LOW, PulseWaveReliability.of(0.49))
-        assertEquals(62L, PulseWaveConfidence.percent(0.619).toLong())
+        assertEquals(61L, PulseWaveConfidence.percent(0.619).toLong())
+        assertEquals(49L, PulseWaveConfidence.percent(0.499).toLong())
+        assertEquals(50L, PulseWaveConfidence.percent(0.5).toLong())
+        assertEquals(74L, PulseWaveConfidence.percent(0.7499).toLong())
+        for (c in listOf(0.0, 0.2, 0.495, 0.4999, 0.5, 0.62, 0.7499, 0.75, 1.0)) {
+            assertEquals("$c", PulseWaveReliability.of(c), PulseWaveReliability.of(PulseWaveConfidence.percent(c) / 100.0))
+        }
     }
 }
