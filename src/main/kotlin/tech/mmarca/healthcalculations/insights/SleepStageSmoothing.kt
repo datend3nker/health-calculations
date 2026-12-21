@@ -1,33 +1,40 @@
 package tech.mmarca.healthcalculations.insights
 
 /**
- * The stages of a night with the flicker taken out. The trees of [SleepStageModel] decide each
- * minute alone, so a night comes out as runs of one or two minutes where a person sleeps in
- * stretches: a consumer watch and a hypnogram read by a person both show stages of several minutes.
+ * The stages of a night with the flicker taken out, when [ENABLED]. The trees of [SleepStageModel]
+ * decide each minute alone, so a night comes out as runs of one or two minutes where a person sleeps
+ * in stretches.
  *
- * Two passes, both app heuristics (no published rule fits minute rows; the stretches follow what
- * the stage reports of consumer sleep trackers show):
+ * Switched off: the wearer compared a night with Samsung Health's, which also shows many very small
+ * stretches (awake spots above all), and chose to see the stages as the model classifies them, awake
+ * minutes included. [smooth] then returns the stages unchanged. The passes stay, to be switched on
+ * again by [ENABLED]:
  * 1. a majority vote over [VOTE_MINUTES] around each minute, a tie keeping the minute's own stage;
  * 2. a run shorter than its stage's minimum joins the longer of its neighbours, the shortest first,
- *    until none is left: [MIN_DEEP_MINUTES], [MIN_REM_MINUTES], [MIN_LIGHT_MINUTES], [MIN_AWAKE_MINUTES]. The five for awake
- *    is an app heuristic: on eight nights of one wearer who slept through, the trees put 14 minutes of awake in the
- *    middle of a night in three stretches, and a shorter one is mostly flicker.
+ *    until none is left: [MIN_DEEP_MINUTES], [MIN_REM_MINUTES], [MIN_LIGHT_MINUTES], [MIN_AWAKE_MINUTES].
+ * The values the passes had while on: vote 5, deep 5, REM 5, light 3, awake 5. The five for awake was
+ * an app heuristic: on eight nights of one wearer who slept through, the trees put 14 minutes of awake
+ * in the middle of a night in three stretches, and a shorter one looked like flicker.
  * A minute with no stage ([EstimatedStage.UNKNOWN], the watch was not worn) is never changed and
  * never voted on: a run does not join across it.
  */
 internal object SleepStageSmoothing {
+    /** Off at the wearer's wish; the old behaviour is `true` with the constants below as they are. */
+    const val ENABLED = false
     const val VOTE_MINUTES = 5
     const val MIN_DEEP_MINUTES = 5
     const val MIN_REM_MINUTES = 5
     const val MIN_LIGHT_MINUTES = 3
     const val MIN_AWAKE_MINUTES = 5
 
-    fun smooth(stages: Array<EstimatedStage>): Array<EstimatedStage> {
+    fun smooth(stages: Array<EstimatedStage>): Array<EstimatedStage> = if (ENABLED) smoothed(stages) else stages.copyOf()
+
+    /** The two passes, whatever [ENABLED] says: what the tests pin of the logic. */
+    internal fun smoothed(stages: Array<EstimatedStage>): Array<EstimatedStage> {
         val voted = vote(stages)
         mergeShortRuns(voted)
         return voted
     }
-
     private fun vote(stages: Array<EstimatedStage>): Array<EstimatedStage> {
         val half = VOTE_MINUTES / 2
         return Array(stages.size) { index ->
