@@ -173,4 +173,45 @@ class SkiRunRecoveryTest {
         assertTrue(result.oneMinuteDropBpm!! > 0)
         assertEquals(Quality.USABLE, result.quality)
     }
+
+    // The reason a run has no drop.
+
+    @Test
+    fun `a run with a drop has no reason`() {
+        val result = SkiRunRecovery.fromSegments(oneRun, trace(10 to 150, 14 to 150, 15 to 120, 16 to 108, 22 to 90)).single()
+        assertNull(result.unavailable)
+    }
+
+    @Test
+    fun `no heart rate at the run's end is named`() {
+        assertEquals(SkiRunRecovery.Unavailable.NO_HEART_RATE_AT_RUN_END, SkiRunRecovery.fromSegments(oneRun, emptyList()).single().unavailable)
+    }
+
+    @Test
+    fun `a run with no lift after it is named`() {
+        val summary = SkiSegments.Summary(listOf(segment(Type.LIFT, 0, 8), segment(Type.RUN, 8, 12)))
+        val result = SkiRunRecovery.fromSegments(summary, trace(8 to 140, 12 to 140, 14 to 100)).single()
+        assertEquals(SkiRunRecovery.Unavailable.NO_LIFT_FOLLOWED, result.unavailable)
+    }
+
+    @Test
+    fun `a lift too short is named`() {
+        val summary = SkiSegments.Summary(listOf(segment(Type.RUN, 10, 14), segment(Type.LIFT, 14, 14).copy(endMillis = min(14) + 40_000L)))
+        val result = SkiRunRecovery.fromSegments(summary, trace(10 to 150, 15 to 100)).single()
+        assertEquals(SkiRunRecovery.Unavailable.LIFT_TOO_SHORT, result.unavailable)
+    }
+
+    @Test
+    fun `a heart rate that rises on the lift is named`() {
+        val result = SkiRunRecovery.fromSegments(oneRun, trace(10 to 130, 14 to 130, 15 to 140, 16 to 140, 22 to 120)).single()
+        assertEquals(SkiRunRecovery.Unavailable.HEART_RATE_ROSE, result.unavailable)
+    }
+
+    @Test
+    fun `a lift with no sample at the one minute mark is named`() {
+        // Samples up to the run's end and again two minutes into the lift: nothing within tolerance of one minute.
+        val samples = trace(10 to 150, 14 to 150) + listOf(hr(16 * 60 + 40, 100), hr(17 * 60, 98))
+        val result = SkiRunRecovery.fromSegments(oneRun, samples).single()
+        assertEquals(SkiRunRecovery.Unavailable.NO_HEART_RATE_AT_ONE_MINUTE, result.unavailable)
+    }
 }
