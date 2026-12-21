@@ -66,8 +66,9 @@ data class SleepEstimatorConfig(
     val remPriorSlope: Float = 1.2f,
     val deepThreshold: Float = 0.6f,
     val remThreshold: Float = 0.6f,
-    val minSegmentMinutes: Int = 5,
-    val bridgeMinutes: Int = 2,
+    /** 1 and 0: the rules' own smoothing is off, as [SleepStageSmoothing] is (they were 5 and 2). */
+    val minSegmentMinutes: Int = 1,
+    val bridgeMinutes: Int = 0,
     val deepShareMin: Float = 0.10f,
     val deepShareMax: Float = 0.25f,
     val remShareMin: Float = 0.15f,

@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SleepStageSmoothingTest {
+    @Test
+    fun `smoothing is off, every minute stays as the trees gave it`() {
+        val random = java.util.Random(3)
+        val stages = Array(500) { listOf(light, deep, rem, awake, unknown, light)[random.nextInt(6)] }
+
+        assertTrue(!SleepStageSmoothing.ENABLED)
+        assertEquals(stages.toList(), SleepStageSmoothing.smooth(stages).toList())
+        assertEquals(listOf(light to 15, awake to 1, light to 15), runs(SleepStageSmoothing.smooth(night(light to 15, awake to 1, light to 15))))
+        assertEquals(listOf(light to 15, awake to 3, light to 15), runs(SleepStageSmoothing.smooth(night(light to 15, awake to 3, light to 15))))
+    }
+
     private val light = EstimatedStage.LIGHT
     private val deep = EstimatedStage.DEEP
     private val rem = EstimatedStage.REM
@@ -26,7 +37,7 @@ class SleepStageSmoothingTest {
     fun `a night of long stretches is left as it is`() {
         val stages = night(light to 30, deep to 25, light to 20, rem to 15, awake to 6, light to 30)
 
-        assertEquals(runs(stages), runs(SleepStageSmoothing.smooth(stages)))
+        assertEquals(runs(stages), runs(SleepStageSmoothing.smoothed(stages)))
     }
 
     @Test
@@ -34,7 +45,7 @@ class SleepStageSmoothingTest {
         // Light with single minutes of deep and awake in it, each minute decided alone by the trees.
         val stages = night(light to 10, deep to 1, light to 3, deep to 1, light to 2, awake to 1, light to 12)
 
-        assertEquals(listOf(light to 30), runs(SleepStageSmoothing.smooth(stages)))
+        assertEquals(listOf(light to 30), runs(SleepStageSmoothing.smoothed(stages)))
     }
 
     @Test
@@ -42,7 +53,7 @@ class SleepStageSmoothingTest {
         val random = java.util.Random(7)
         val stages = Array(600) { listOf(light, deep, rem, awake, light, light, deep)[random.nextInt(7)] }
 
-        val smoothed = runs(SleepStageSmoothing.smooth(stages))
+        val smoothed = runs(SleepStageSmoothing.smoothed(stages))
 
         assertTrue("far fewer runs: ${smoothed.size} of ${runs(stages).size}", smoothed.size < runs(stages).size / 4)
         for ((position, run) in smoothed.withIndex()) {
@@ -61,7 +72,7 @@ class SleepStageSmoothingTest {
     fun `a minute with no stage stays and a run does not join across it`() {
         val stages = night(deep to 10, unknown to 5, rem to 2, unknown to 5, light to 10)
 
-        val smoothed = SleepStageSmoothing.smooth(stages)
+        val smoothed = SleepStageSmoothing.smoothed(stages)
 
         assertEquals(stages.indices.filter { stages[it] == unknown }, smoothed.indices.filter { smoothed[it] == unknown })
         // A run of two between gaps has no neighbour with a stage: it stays what it was.
@@ -73,7 +84,7 @@ class SleepStageSmoothingTest {
         val random = java.util.Random(3)
         val stages = Array(400) { listOf(light, deep, rem, awake)[random.nextInt(4)] }
 
-        assertEquals(runs(SleepStageSmoothing.smooth(stages)), runs(SleepStageSmoothing.smooth(stages.copyOf())))
+        assertEquals(runs(SleepStageSmoothing.smoothed(stages)), runs(SleepStageSmoothing.smoothed(stages.copyOf())))
     }
 
     @Test
@@ -81,12 +92,12 @@ class SleepStageSmoothingTest {
         val short = night(light to 20, awake to 4, light to 20)
         val long = night(light to 20, awake to 5, light to 20)
 
-        assertEquals(listOf(light to 44), runs(SleepStageSmoothing.smooth(short)))
-        assertEquals(listOf(light to 20, awake to 5, light to 20), runs(SleepStageSmoothing.smooth(long)))
+        assertEquals(listOf(light to 44), runs(SleepStageSmoothing.smoothed(short)))
+        assertEquals(listOf(light to 20, awake to 5, light to 20), runs(SleepStageSmoothing.smoothed(long)))
     }
 
     @Test
     fun `an empty night is empty`() {
-        assertEquals(0, SleepStageSmoothing.smooth(emptyArray()).size)
+        assertEquals(0, SleepStageSmoothing.smoothed(emptyArray()).size)
     }
 }
