@@ -487,6 +487,15 @@ class HeartRateRecoveryTest {
     }
 
     @Test
+    fun `a watch session's end is the stop when asked, if it ran long enough`() {
+        val window = heartRateRecoveryWindowFor(session(), endsAtStop = true)
+        assertEquals(stop, window!!.recoveryStart)
+        assertNull(heartRateRecoveryWindowFor(session(duration = Duration.ofMinutes(3)), endsAtStop = true))
+        // A rest segment still wins over the end.
+        assertEquals(at(-300), heartRateRecoveryWindowFor(session(segments = listOf(rest(-300, 0))), endsAtStop = true)!!.recoveryStart)
+    }
+
+    @Test
     fun `a qualifying trailing rest segment is the moment effort stopped`() {
         val window = heartRateRecoveryWindowFor(
             session(segments = listOf(rest(-300, 0))),
