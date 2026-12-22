@@ -41,6 +41,18 @@ data class DaySignals(
     val workouts: List<ExerciseData> = emptyList(),
     val bodyEnergyTimeline: BodyEnergyTimeline? = null,
     /**
+     * Not read by the stress score any more: 60 s rMSSD is not a valid stress feature (see
+     * [daytimeMeanNnMs]). Kept at its old position so positional callers keep their meaning; changing it changes no stress value.
+     */
+    val daytimeHrvRmssdMs: Double? = null,
+    /** Not read by the stress score, see [daytimeHrvRmssdMs]. */
+    val daytimeHrvBaselineRmssdMs: Double? = null,
+    /**
+     * How many at-rest daytime windows [daytimeMeanNnMs] rests on. Only read together with it: a
+     * count while [daytimeMeanNnMs] is null selects no daytime path.
+     */
+    val daytimeHrvSampleCount: Int = 0,
+    /**
      * The day's mean NN interval (mean RR, ms) from short daytime windows taken at rest (their
      * median), apart from the night's [hrvRmssdMs]. Daytime stress reads this, not an rMSSD: in
      * windows of 5 min or less MeanNN, MeanHR and HF power are valid surrogates of the 5-minute
@@ -57,18 +69,6 @@ data class DaySignals(
      * Null reads [avgHeartRateBpm] as before.
      */
     val daytimeRestHeartRateBpm: Double? = null,
-    /**
-     * How many at-rest daytime windows [daytimeMeanNnMs] rests on. Only read together with it: a
-     * count while [daytimeMeanNnMs] is null selects no daytime path.
-     */
-    val daytimeHrvSampleCount: Int = 0,
-    /**
-     * Not read by the stress score any more: 60 s rMSSD is not a valid stress feature (see
-     * [daytimeMeanNnMs]). Kept so existing callers compile; changing it changes no stress value.
-     */
-    val daytimeHrvRmssdMs: Double? = null,
-    /** Not read by the stress score, see [daytimeHrvRmssdMs]. */
-    val daytimeHrvBaselineRmssdMs: Double? = null,
 )
 
 /** The signals of [DaySignals] whose presence is recorded, because their unread value looks like a reading. */
