@@ -17,8 +17,8 @@ import java.util.Base64
  * not a pulse in beats per minute: that is what carries a model across people and devices.
  * Checked against Samsung Health's stages on one wearer's Galaxy Watch nights (Cohen's kappa
  * 0.48 with movement over 3 held-out nights, 0.40 heart rate only over 28, against 0.28-0.30 for the rules).
- * Evidence: Walch's data are Apple Watch and three classes (PSG, Sleep 2019;42:zsz180, PMID 31579900), not the
- * four here; heart-rate and autonomic features carry the 4-stage accuracy (Altini and Kinnunen, Sensors 2021;21:4302,
+ * Evidence: Walch's data are Apple Watch (PSG, Sleep 2019;42:zsz180, PMID 31579900); the PSG labels distinguish wake, N1, N2, N3 and
+ * REM, but the paper's classifier was evaluated on three classes (wake, NREM, REM), not the four here; heart-rate and autonomic features carry the 4-stage accuracy (Altini and Kinnunen, Sensors 2021;21:4302,
  * doi:10.3390/s21134302); consumer watches reach kappa 0.4-0.6 against PSG (Lee et al., JMIR mHealth uHealth
  * 2023;11:e50983, PMID 37917155), so the stages are estimates. The kappa above is agreement with Samsung Health, not accuracy.
  * The thresholds below (when a night counts as having movement or a pulse) are app heuristics.

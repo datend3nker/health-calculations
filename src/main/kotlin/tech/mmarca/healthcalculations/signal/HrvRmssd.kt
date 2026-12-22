@@ -38,8 +38,8 @@ data class HrvWindowResult(
  * threshold correction but not copied from it, and not validated against an
  * ECG or chest-strap reference.
  *
- * Evidence for short windows: on ECG at rest RMSSD from 10 s correlates r 0.85 with a 4-5 minute reference and
- * from 120 s r 0.99 (Munoz et al., PLoS One 2015;10:e0138921, doi:10.1371/journal.pone.0138921). Wrist PPG at
+ * Evidence for short windows: at rest, on intervals from finger blood-pressure recordings (not ECG), the log-transformed RMSSD
+ * from 10 s correlates r 0.85 with a 4-5 minute reference and from 120 s r 0.99 (Munoz et al., PLoS One 2015;10:e0138921, doi:10.1371/journal.pone.0138921). Wrist PPG at
  * 60 s is not covered by it; for stress detection RMSSD was not among the features valid at 1 minute
  * (Castaldo et al., BMC Med Inform Decis Mak 2019;19:12, PMID 30654799).
  */
