@@ -3,6 +3,7 @@ package tech.mmarca.healthcalculations.insights
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.mmarca.healthcalculations.model.ExerciseRoutePoint
 import tech.mmarca.healthcalculations.model.ExerciseSessionRecord
@@ -107,5 +108,58 @@ class RouteVo2MaxTest {
         val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
         assertEquals(70.1667, estimateRouteVo2Max(run, points, steady(15, 134), whole, 50, 190)!!, 1e-4)
         assertNull(estimateRouteVo2Max(run, route(4, 200.0) + route(15, 200.0).last(), steady(15, 134), whole, 50, 190))
+    }
+
+    /** [route] with an altitude that rises [riseMetresPerMinute] a minute (negative: falls), [noise] metres alternating on each fix. */
+    private fun sloped(minutes: Int, metresPerMinute: Double, riseMetresPerMinute: Double, noise: Double = 0.0) =
+        route(minutes, metresPerMinute).mapIndexed { index, point ->
+            point.copy(altitudeMeters = 400.0 + index * riseMetresPerMinute + if (index % 2 == 0) noise else -noise)
+        }
+
+    @Test
+    fun `the same heart rate and speed downhill does not give a higher VO2max than uphill`() {
+        val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        val level = estimateRouteVo2Max(run, route(6, 200.0), steady(6, 134), whole, 50, 190)!!
+        val up = estimateRouteVo2Max(run, sloped(6, 200.0, 10.0), steady(6, 134), whole, 50, 190)!!
+        val down = estimateRouteVo2Max(run, sloped(6, 200.0, -10.0), steady(6, 134), whole, 50, 190)!!
+        // 5 % up costs more than the level, 5 % down costs less: at one effort the uphill runner is the fitter.
+        assertTrue(up > level)
+        assertTrue(down < level)
+    }
+
+    @Test
+    fun `a downhill run's faster speed at one effort is not a higher VO2max than the uphill's slower`() {
+        val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        // The same athlete at the same effort: faster downhill, slower uphill, the cost per metre differing as Minetti's does.
+        val up = estimateRouteVo2Max(run, sloped(6, 150.0, 7.5), steady(6, 134), whole, 50, 190)!!
+        val down = estimateRouteVo2Max(run, sloped(6, 260.0, -13.0), steady(6, 134), whole, 50, 190)!!
+        assertEquals(up, down, 0.1 * up)
+    }
+
+    @Test
+    fun `altitude noise and a missing altitude leave the level estimate`() {
+        val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        val level = estimateRouteVo2Max(run, route(6, 200.0), steady(6, 134), whole, 50, 190)!!
+        assertEquals(level, estimateRouteVo2Max(run, sloped(6, 200.0, 0.0, noise = 3.0), steady(6, 134), whole, 50, 190)!!, 0.05 * level)
+        // A cliff of altitude is bounded: the grade never passes the bound.
+        val cliff = estimateRouteVo2Max(run, sloped(6, 200.0, 1000.0), steady(6, 134), whole, 50, 190)!!
+        val bounded = estimateRouteVo2Max(run, sloped(6, 200.0, 60.0), steady(6, 134), whole, 50, 190)!!
+        assertEquals(bounded, cliff, 1e-6)
+    }
+
+    @Test
+    fun `grade cost is Minetti's polynomial relative to the level`() {
+        assertEquals(1.0, GradeCost.relativeToLevel(0.0, true), 1e-12)
+        assertEquals(5.97 / 3.6, GradeCost.relativeToLevel(0.10, true), 0.01)
+        assertEquals(2.15 / 3.6, GradeCost.relativeToLevel(-0.10, true), 0.01)
+        assertEquals(GradeCost.relativeToLevel(0.30, false), GradeCost.relativeToLevel(0.9, false), 1e-12)
+    }
+
+    @Test
+    fun `a non-finite altitude is a missing altitude, not a NaN estimate`() {
+        val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        val level = estimateRouteVo2Max(run, route(6, 200.0), steady(6, 134), whole, 50, 190)!!
+        val broken = route(6, 200.0).map { it.copy(altitudeMeters = Double.NaN) }
+        assertEquals(level, estimateRouteVo2Max(run, broken, steady(6, 134), whole, 50, 190)!!, 1e-9)
     }
 }

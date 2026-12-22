@@ -56,6 +56,13 @@ class HeartRateRecoveryUnavailableTest {
     }
 
     @Test
+    fun `a session end taken as the stop is a stop for the diagnostic too`() {
+        assertEquals(NO_STOP_DETECTED, heartRateRecoveryUnavailableFor(session(withRest = false), null))
+        assertEquals(NO_HEART_RATE_AT_STOP, heartRateRecoveryUnavailableFor(session(withRest = false), null, endsAtStop = true))
+        assertNull(heartRateRecoveryUnavailableFor(session(withRest = false), reading(good()), endsAtStop = true))
+    }
+
+    @Test
     fun `a workout with no rest segment has no stop, whatever the heart rate says`() {
         assertEquals(NO_STOP_DETECTED, heartRateRecoveryUnavailableFor(session(withRest = false), reading(good())))
         assertEquals(NO_STOP_DETECTED, heartRateRecoveryUnavailableFor(session(withRest = false), null))

@@ -90,6 +90,9 @@ internal const val knownMaxNearBandBpm = 10
  */
 private val minimumRecoverySegmentDuration: Duration = Duration.ofSeconds(90)
 
+/** The shortest session whose end is taken as a stop: a shorter one has no effort to recover from. An app heuristic, no published source. */
+private val minimumStopEndedSessionDuration: Duration = Duration.ofMinutes(5)
+
 /** How near the session end a rest segment must end to be the trailing one. */
 private val trailingSegmentSlack: Duration = Duration.ofSeconds(30)
 
@@ -201,8 +204,13 @@ data class HeartRateRecoveryWindow(
  * [minimumRecoverySegmentDuration] long and ending within
  * [trailingSegmentSlack] of the session end. Strength sessions end with a
  * short rest segment too, hence the length floor.
+ *
+ * A session a watch recorded ends with the wearer's stop and carries no rest segment after it
+ * (the heart rate after it is the recovery, outside the session): with [endsAtStop] the session's
+ * end is the stop, provided the session ran at least [minimumStopEndedSessionDuration]. The
+ * reading's own checks (a peak near the stop, no cool-down before it, a fall) still judge it.
  */
-fun heartRateRecoveryWindowFor(session: ExerciseData): HeartRateRecoveryWindow? {
+fun heartRateRecoveryWindowFor(session: ExerciseData, endsAtStop: Boolean = false): HeartRateRecoveryWindow? {
     val sessionEnd = session.endTime
     var recoveryStart: Instant? = null
 
@@ -224,7 +232,9 @@ fun heartRateRecoveryWindowFor(session: ExerciseData): HeartRateRecoveryWindow? 
         }
     }
 
-    val start = recoveryStart ?: return null
+    val start = recoveryStart
+        ?: sessionEnd.takeIf { endsAtStop && Duration.between(session.startTime, sessionEnd) >= minimumStopEndedSessionDuration }
+        ?: return null
 
     return HeartRateRecoveryWindow(
         recoveryStart = start,
