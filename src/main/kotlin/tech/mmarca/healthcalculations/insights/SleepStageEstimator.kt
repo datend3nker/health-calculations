@@ -94,7 +94,7 @@ data class SleepEstimatorConfig(
 /**
  * Estimates one night of sleep from per-minute movement and heart rate, for
  * watches that leave staging to the vendor's servers. Sleep/wake follows
- * actigraphy practice (Cole-Kripke weights, adapted: see ColeKripkeWeights; Cole et al. 1992, Sleep 15:461, doi:10.1093/sleep/15.5.461; Webster rescoring); stages
+ * actigraphy practice (Cole-Kripke weights, Cole et al. 1992, Sleep 15:461, doi:10.1093/sleep/15.5.461; Webster rescoring); stages
  * follow heart rate against its own slow baseline, its variability, and
  * time-of-night priors. Pure and deterministic: the same minutes always
  * give the same night, so a night can be re-estimated as files arrive.
@@ -366,8 +366,8 @@ object SleepStageEstimator {
     private const val NightEndHour = 14
 
     /**
-     * The one-minute weights for t-4..t+2 with the centre at 1, in the manner of Cole-Kripke. They are an adaptation, not the
-     * published coefficients scaled (the published ratio at t-4 is about 0.46, not 0.29): a heuristic fitted on the Garmin nights.
+     * Cole-Kripke one-minute weights for t-4..t+2: the published coefficients 404, 598, 326, 441, 1408, 508, 350
+     * divided by 1408 (the centre) and rounded to two places.
      */
     private val ColeKripkeWeights = floatArrayOf(0.29f, 0.42f, 0.23f, 0.31f, 1.00f, 0.36f, 0.25f)
     private const val ColeKripkeCenter = 4
