@@ -301,7 +301,8 @@ class PulseWaveFeaturesTest {
         val t = DoubleArray(n) { it * 40.0 }
         val v = DoubleArray(n) { Math.sin(2 * Math.PI * 1.1 * it / 25.0) }
         val d = PulseWaveFeatures.diagnose(t, v)
-        d.confidence?.let { assertTrue("${it.polarity}", it.polarity < 0.8) }
+        val c = d.confidence!!
+        assertEquals(PulseWaveFeatures.POLARITY_FLOOR, c.polarity, 0.15)
     }
 
     @Test

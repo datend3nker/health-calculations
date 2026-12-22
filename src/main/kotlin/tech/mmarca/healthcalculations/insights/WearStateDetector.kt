@@ -40,7 +40,8 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
  * (charging, off-body, no pulse), then an accelerometer rule. The
  * off-body sensor is rule 1 and decides alone where the watch has it.
  *
- * The accelerometer rule is GGIR's default, adapted from van Hees et al. 2011
+ * The accelerometer rule takes GGIR's threshold and window length (not GGIR's whole rule: this one tests the
+ * standard deviation in a window centred on each minute, so neighbouring windows overlap), adapted from van Hees et al. 2011
  * (PLoS One 6(7):e22922, doi:10.1371/journal.pone.0022922): there a 30-minute block
  * is non-wear when the standard deviation is under 3.0 mg on at least two of the
  * three axes (or the range under 50 mg); GGIR's later default is a 60-minute window

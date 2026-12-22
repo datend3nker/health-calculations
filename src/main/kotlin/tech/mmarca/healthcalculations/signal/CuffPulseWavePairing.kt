@@ -62,7 +62,8 @@ data class CalibrationStatus(
  * A calibration point is 3 cuff readings (Lee et al. 2021, Clin Hypertens 27:4, doi:10.1186/s40885-020-00158-8:
  * "measure BP three times at least 2 min apart" during calibration). It is complete with [REQUIRED_PAIRS] pairs
  * inside [VALID_MILLIS] of the newest and holds for [VALID_MILLIS] after the newest pair; the 30 days and the
- * tolerances are app heuristics. The 10 pairs [CuffEstimateValidation.MIN_PAIRS] asks for are the validation's, not a calibration's.
+ * tolerances are app heuristics. The status checks only how far the pairs lie from the newest; it does not
+ * enforce the 2 minutes between readings, so a complete status does not confirm that procedure was followed. The 10 pairs [CuffEstimateValidation.MIN_PAIRS] asks for are the validation's, not a calibration's.
  */
 object CuffPulseWavePairing {
 

@@ -330,6 +330,17 @@ class StressTrackingTest {
     }
 
     @Test
+    fun aRestHeartRateWithoutTheHrvLoadedIsLeftOut() {
+        val signals = daytime(count = 5).copy(
+            restingHeartRateBpm = 60,
+            restingHeartRateBaselineBpm = 60,
+            daytimeRestHeartRateBpm = 90.0,
+            loadedMetrics = setOf(DaySignal.RESTING_HEART_RATE),
+        )
+        assertEquals(null, calculatePhysiologicalStress(signals).averageHeartRateDeltaFromRestingBpm)
+    }
+
+    @Test
     fun withoutAnyDaytimeMeanNnTheNightPathAppliesAndNothingIsInvented() {
         val estimate = calculatePhysiologicalStress(DaySignals())
         assertEquals(PhysiologicalStressLevel.NEEDS_MORE_DATA, estimate.level)

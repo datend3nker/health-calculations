@@ -466,7 +466,9 @@ private fun restingHeartRateDelta(data: DaySignals): Int? {
 
 private fun averageHeartRateDeltaFromResting(data: DaySignals): Int? {
     if (data.restingHeartRateBpm <= 0) return null
-    val rest = data.daytimeRestHeartRateBpm?.takeIf { it > 0.0 && data.daytimeMeanNnMs != null }
+    val rest = data.daytimeRestHeartRateBpm?.takeIf {
+        it > 0.0 && data.daytimeMeanNnMs != null && DaySignal.HRV in data.loadedMetrics
+    }
     if (rest != null) return Math.round(rest - data.restingHeartRateBpm).toInt().takeIf { it >= 0 }
     if (DaySignal.AVG_HEART_RATE !in data.loadedMetrics || data.avgHeartRateBpm <= 0) return null
     return (data.avgHeartRateBpm - data.restingHeartRateBpm)

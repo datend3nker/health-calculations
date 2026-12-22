@@ -104,7 +104,7 @@ enum class PulseWaveReliability {
  *    1 from [PulseWaveFeatures.CERTAIN_SKEW] on, down to [PulseWaveFeatures.POLARITY_FLOOR] (0.7, app heuristic) at a symmetric or negatively skewed signal. The name is kept
  *    from the earlier version, which read the skew of the signal's steps: the same factor now sits a little lower or
  *    higher per window, so confidence values shift slightly; which way the sensor points is still decided by the steps.
- *    Elgendi's indices come from finger and smartphone PPG at 60 s; no validation at the wrist at 25 Hz was found, and
+ *    Elgendi's indices were tested on 106 PPG recordings of 60 s (abstract; the sensor and sampling rate were not re-read here); no validation at the wrist at 25 Hz was found, and
  *    [PulseWaveFeatures.CERTAIN_SKEW] is an app heuristic.
  */
 class PulseWaveConfidence(

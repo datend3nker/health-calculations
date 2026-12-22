@@ -18,7 +18,8 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
  *   few beats, under which a flat night would amplify sensor noise);
  * - arm angle: one when the z-angle moved more than five degrees over the
  *   trailing five minutes (van Hees et al. 2015, PLoS One 10(11):e0142533,
- *   doi:10.1371/journal.pone.0142533: sleep as no arm-angle change over 5 degrees for 5 minutes or more), else zero;
+ *   doi:10.1371/journal.pone.0142533: sleep as no arm-angle change over 5 degrees for 5 minutes or more, during a period the participant
+ *   logged as sleep), else zero;
  * - small arm motion: one when the median 5-second z-angle change over the
  *   trailing five minutes is at least 0.8 degrees. Lying awake in bed the
  *   wrist drifts about a degree between epochs with no movement count at

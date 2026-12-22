@@ -10,7 +10,7 @@ package tech.mmarca.healthcalculations.insights
  *
  * Winnebeck et al. show that LIDS exposes the ultradian sleep cycle in wrist
  * movement of >16,000 real-life sleep bouts; they did not test it as a stage
- * classifier. Here it is computed, but its weight in the stage score is 0 in
+ * classifier. Here it is computed only when its weight is above 0, and that weight is 0 in
  * [SleepEstimatorConfig]'s default (see [SleepEstimatorConfig.lidsWeight]):
  * validation against recorded nights is still outstanding.
  */

@@ -78,7 +78,8 @@ data class SleepEstimatorConfig(
     /**
      * How much the smoothed, normalised LIDS (Winnebeck 2018,
      * doi:10.1016/j.cub.2017.11.063) pulls the deep score up and the REM score
-     * down. Zero (the default): LIDS is computed, not in the score; validation
+     * down. Zero (the default): LIDS is not in the score, and the features then carry
+     * zeros without [Lids.of] being called (computed only with a weight above 0); validation
      * against recorded nights is still outstanding (Winnebeck 2018 supports the
      * feature as an ultradian measure). Zero leaves staging to heart rate
      * alone, as fitted on the Garmin nights. [WearSleepEstimator.Config] sets
