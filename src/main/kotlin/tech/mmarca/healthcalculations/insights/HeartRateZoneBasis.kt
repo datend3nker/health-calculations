@@ -12,7 +12,7 @@ import tech.mmarca.healthcalculations.preferences.BodyProfile
  * age-predicted one ([ageMaxHeartRate]). Without any of them there is no basis.
  *
  * Resting: the one the user entered; else the measured [nightRestingBpm]. Either
- * makes the zones shares of the heart rate reserve (Karvonen), which the ACSM
+ * makes the zones shares of the heart rate reserve (Karvonen et al. 1957, PMID 13470504), which the ACSM
  * prefers whenever a real resting rate is known, and lets a workout's VO2max
  * and training load be figured without one entered.
  */

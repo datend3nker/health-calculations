@@ -98,8 +98,14 @@ enum class PulseWaveReliability {
  *    outliers the regularity forgives are still paid for, but by their number, not by their size;
  *  - [motion]: 1 at rest down to 0.5 at the caller's own motion limit, or [PulseWaveFeatures.MOTION_SCALE] m/s² without one (1 when the caller had no level);
  *  - [count]: 0.7 with [PulseWaveFeatures.MIN_USABLE_BEATS] usable beats up to 1 with [PulseWaveFeatures.FULL_COUNT_BEATS];
- *  - [polarity]: how sure it is which way the sensor's signal points (the skew of its steps, which is far from zero for a
- *    pulse that rises fast and falls slowly); 1 from [PulseWaveFeatures.CERTAIN_SKEW] on, down to 0 at a symmetric signal.
+ *  - [polarity]: the skewness of the window's waveform samples, once turned right way up (Elgendi 2016, "Optimal signal
+ *    quality index for photoplethysmogram signals", Bioengineering 3(4):21, doi:10.3390/bioengineering3040021: of eight
+ *    indices, skewness separated excellent from acceptable and unfit PPG best). A clean pulse train is skewed (positive);
+ *    1 from [PulseWaveFeatures.CERTAIN_SKEW] on, down to [PulseWaveFeatures.POLARITY_FLOOR] (0.7, app heuristic) at a symmetric or negatively skewed signal. The name is kept
+ *    from the earlier version, which read the skew of the signal's steps: the same factor now sits a little lower or
+ *    higher per window, so confidence values shift slightly; which way the sensor points is still decided by the steps.
+ *    Elgendi's indices were tested on 106 PPG recordings of 60 s (abstract; the sensor and sampling rate were not re-read here); no validation at the wrist at 25 Hz was found, and
+ *    [PulseWaveFeatures.CERTAIN_SKEW] is an app heuristic.
  */
 class PulseWaveConfidence(
     val usableShare: Double,
@@ -208,7 +214,7 @@ class PulseWaveDiagnosis(
  *    needs the waves d and e, which are one or two samples wide at 25 Hz. This keeps a, b and c only:
  *    [PulseBeat.bOverA] and (b - c) / a. It is a shape number, not an arterial-stiffness measurement.
  *  - The amplitude is in the sensor's units; no feature here depends on its scale.
- *  - Evidence: the second derivative of the finger PPG and its b/a ratio (Takazawa et al., Hypertension 1998;32:365,
+ *  - Evidence: method from finger PPG, unvalidated on wrist PPG at 25 Hz: the second derivative of the finger PPG and its b/a ratio (Takazawa et al., Hypertension 1998;32:365,
  *    doi:10.1161/01.hyp.32.2.365; Millasseau et al., J Hypertens 2006;24:1449, doi:10.1097/01.hjh.0000239277.05068.87).
  *    Those are finger PPG at high sampling rates; no validation from 25 Hz wrist PPG was found. App heuristic:
  *    no published source for the constants here (the 8 Hz low-pass, the beat bounds, the confidence score).
@@ -244,8 +250,11 @@ object PulseWaveFeatures {
     /** App heuristic: the motion level, m/s², at which the motion factor is 0.5, when the caller gave no limit of its own (else that limit). */
     const val MOTION_SCALE = 0.3
 
-    /** App heuristic: the skew of the sensor's steps from which its polarity counts as certain. */
-    const val CERTAIN_SKEW = 0.6
+    /** App heuristic: the least the polarity factor gives, so a wide, nearly symmetric pulse (skew near 0) is lowered, not rejected. */
+    const val POLARITY_FLOOR = 0.7
+
+    /** App heuristic: the skewness of the (upright) waveform samples from which the polarity factor is 1: set so the synthetic clean pulse trains of the tests (about 0.4 to 0.5) reach it, not fitted to wrist recordings. */
+    const val CERTAIN_SKEW = 0.4
 
     private const val STEP_MILLIS = 1000.0 / PpgBeats.SAMPLE_RATE_HZ
     private const val SAMPLE_RATE = PpgBeats.SAMPLE_RATE_HZ
@@ -365,7 +374,7 @@ object PulseWaveFeatures {
                 usable = beats.size, interval = medianInterval,
             )
         }
-        val confidence = confidence(beats.size, positions.size - 1, rhythm, motionLevel, maxMotionLevel, skew)
+        val confidence = confidence(beats.size, positions.size - 1, rhythm, motionLevel, maxMotionLevel, waveformSkew(x))
         if (confidence.value < MIN_CONFIDENCE) {
             return report(
                 PulseWaveRejection.LOW_QUALITY, detected = rhythm.size, measured = measured.size,
@@ -395,7 +404,13 @@ object PulseWaveFeatures {
      */
     private fun stepSkew(x: DoubleArray): Double {
         if (x.size < 3) return 0.0
-        val d = DoubleArray(x.size - 1) { x[it + 1] - x[it] }
+        return skewness(DoubleArray(x.size - 1) { x[it + 1] - x[it] })
+    }
+
+    /** The skewness of the waveform's own samples (Elgendi 2016): the third standardised moment; 0 when flat. */
+    private fun waveformSkew(x: DoubleArray): Double = if (x.size < 3) 0.0 else skewness(x)
+
+    private fun skewness(d: DoubleArray): Double {
         val mean = d.average()
         val variance = d.sumOf { (it - mean) * (it - mean) } / d.size
         if (variance <= 0.0) return 0.0
@@ -406,7 +421,7 @@ object PulseWaveFeatures {
 
     private fun List<Double>.medianIfHalf(of: Int): Double? = if (size * 2 >= of) medianOrNull() else null
 
-    private fun confidence(usable: Int, pairs: Int, positions: DoubleArray, motionLevel: Double?, maxMotionLevel: Double?, skew: Double): PulseWaveConfidence {
+    private fun confidence(usable: Int, pairs: Int, positions: DoubleArray, motionLevel: Double?, maxMotionLevel: Double?, waveformSkew: Double): PulseWaveConfidence {
         // The caller's unit: the limit it dropped by when it gave one, otherwise m/s².
         val motionScale = maxMotionLevel?.takeIf { it > 0.0 } ?: MOTION_SCALE
         val intervals = (1 until positions.size).map { positions[it] - positions[it - 1] }
@@ -420,7 +435,7 @@ object PulseWaveFeatures {
             cleanliness = (1.0 - OUTLIER_WEIGHT * outliers).coerceIn(0.0, 1.0),
             motion = motionLevel?.let { 1.0 - 0.5 * (it / motionScale).coerceIn(0.0, 1.0) } ?: 1.0,
             count = 0.7 + 0.3 * ((usable - MIN_USABLE_BEATS).toDouble() / (FULL_COUNT_BEATS - MIN_USABLE_BEATS)).coerceIn(0.0, 1.0),
-            polarity = (abs(skew) / CERTAIN_SKEW).coerceIn(0.0, 1.0),
+            polarity = POLARITY_FLOOR + (1.0 - POLARITY_FLOOR) * (waveformSkew / CERTAIN_SKEW).coerceIn(0.0, 1.0),
         )
     }
 

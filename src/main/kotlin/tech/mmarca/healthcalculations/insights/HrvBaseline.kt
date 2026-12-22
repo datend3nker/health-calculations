@@ -147,7 +147,7 @@ const val MinimumDaytimeBaselineDays = 7
 const val MinimumDaytimeWindowsPerDay = 3
 
 /**
- * Each day's daytime rMSSD, the median of the day's positive readings that lie
+ * Each day's daytime rMSSD (not used for stress: see [daytimeMeanNnByDate]), the median of the day's positive readings that lie
  * outside every sleep session, by the local date of the reading. A reading is
  * night when it lies inside a session of [sessions] (its ends included), else
  * day. Days with fewer than [MinimumDaytimeWindowsPerDay] readings are left
@@ -166,6 +166,35 @@ fun daytimeRmssdByDate(
         .groupBy { it.time.atZone(zone).toLocalDate() }
         .filterValues { it.size >= MinimumDaytimeWindowsPerDay }
         .mapValues { (_, day) -> day.map { it.rmssdMs }.medianOrNull()!! }
+
+/**
+ * Each day's daytime mean NN interval (ms), the median of the day's windows that lie outside every
+ * sleep session, carry a positive [HrvSample.meanNnMs] and were not [HrvSample.moving], by the
+ * local date of the reading. Days with fewer than [MinimumDaytimeWindowsPerDay] such windows are
+ * left out. This is what daytime stress reads: MeanNN is a valid ultra-short feature for stress,
+ * rMSSD is not (Castaldo et al. 2019, doi:10.1186/s12911-019-0742-y). A window without a
+ * [HrvSample.moving] flag counts as at rest.
+ */
+fun daytimeMeanNnByDate(
+    sessions: List<SleepData>,
+    hrvSamples: List<HrvSample>,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Map<LocalDate, Double> =
+    atRestDaytimeWindows(sessions, hrvSamples)
+        .groupBy { it.time.atZone(zone).toLocalDate() }
+        .filterValues { it.size >= MinimumDaytimeWindowsPerDay }
+        .mapValues { (_, day) -> day.mapNotNull { it.meanNnMs }.medianOrNull()!! }
+
+/** The windows [daytimeMeanNnByDate] reads: daytime, with a mean NN, and not moving. */
+internal fun atRestDaytimeWindows(sessions: List<SleepData>, hrvSamples: List<HrvSample>): List<HrvSample> =
+    hrvSamples.filter { sample ->
+        (sample.meanNnMs ?: 0.0) > 0.0 && !sample.moving &&
+            sessions.none { !sample.time.isBefore(it.startTime) && !sample.time.isAfter(it.endTime) }
+    }
+
+/** The daytime mean-NN baseline for [day], as [daytimeRmssdBaseline] is for rMSSD: the median of the 28 days before. */
+fun daytimeMeanNnBaseline(dailyDaytimeMeanNnMs: Map<LocalDate, Double>, day: LocalDate): Double? =
+    daytimeRmssdBaseline(dailyDaytimeMeanNnMs, day)
 
 /**
  * The daytime baseline for [day]: the median of [dailyDaytimeRmssdMs] over the

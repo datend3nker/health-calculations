@@ -229,11 +229,11 @@ class StressTrackingTest {
         assertTrue(estimate.coverageItems.any { it.template == StressItemTemplate.COVERAGE_HRV_NONE })
     }
 
-    private fun daytime(count: Int, rmssd: Double? = 36.0, baseline: Double? = 40.0) = DaySignals(
+    private fun daytime(count: Int, rmssd: Double? = 720.0, baseline: Double? = 800.0) = DaySignals(
         hrvRmssdMs = 60.0,
         hrvBaselineRmssdMs = 60.0,
-        daytimeHrvRmssdMs = rmssd,
-        daytimeHrvBaselineRmssdMs = baseline,
+        daytimeMeanNnMs = rmssd,
+        daytimeMeanNnBaselineMs = baseline,
         daytimeHrvSampleCount = count,
         loadedMetrics = setOf(DaySignal.HRV),
     )
@@ -278,16 +278,74 @@ class StressTrackingTest {
             loadedMetrics = setOf(DaySignal.HRV, DaySignal.AVG_HEART_RATE, DaySignal.RESTING_HEART_RATE),
         )
         val few = calculatePhysiologicalStress(
-            rest.copy(daytimeHrvRmssdMs = 40.0, daytimeHrvBaselineRmssdMs = 40.0, daytimeHrvSampleCount = 1),
+            rest.copy(daytimeMeanNnMs = 800.0, daytimeMeanNnBaselineMs = 800.0, daytimeHrvSampleCount = 1),
         )
         val many = calculatePhysiologicalStress(
-            rest.copy(daytimeHrvRmssdMs = 40.0, daytimeHrvBaselineRmssdMs = 40.0, daytimeHrvSampleCount = 6),
+            rest.copy(daytimeMeanNnMs = 800.0, daytimeMeanNnBaselineMs = 800.0, daytimeHrvSampleCount = 6),
         )
 
         assertTrue(few.caveatItems.any { it.template == StressItemTemplate.CAVEAT_SPARSE_DAYTIME_HRV })
         assertTrue(few.caveatItems.none { it.template == StressItemTemplate.CAVEAT_SPARSE_HRV })
         assertEquals(PhysiologicalStressConfidence.MEDIUM, few.confidence)
         assertEquals(PhysiologicalStressConfidence.HIGH, many.confidence)
+    }
+
+    @Test
+    fun daytimeRmssdNoLongerChangesTheStressScore() {
+        val base = daytime(count = 5)
+        val calm = calculatePhysiologicalStress(base.copy(daytimeHrvRmssdMs = 80.0, daytimeHrvBaselineRmssdMs = 40.0))
+        val strained = calculatePhysiologicalStress(base.copy(daytimeHrvRmssdMs = 10.0, daytimeHrvBaselineRmssdMs = 40.0))
+        val none = calculatePhysiologicalStress(base)
+
+        assertEquals(none.score, calm.score)
+        assertEquals(none.score, strained.score)
+        assertEquals(none.hrvPercentFromBaseline, strained.hrvPercentFromBaseline)
+    }
+
+    @Test
+    fun aShorterMeanNnThanTheBaselineRaisesTheDaytimeScore() {
+        val fast = calculatePhysiologicalStress(daytime(count = 5, rmssd = 600.0, baseline = 800.0))
+        val usual = calculatePhysiologicalStress(daytime(count = 5, rmssd = 800.0, baseline = 800.0))
+        val slow = calculatePhysiologicalStress(daytime(count = 5, rmssd = 900.0, baseline = 800.0))
+
+        assertEquals(-25, fast.hrvPercentFromBaseline)
+        assertTrue(fast.score!! > usual.score!!)
+        assertTrue(usual.score!! > slow.score!!)
+    }
+
+    @Test
+    fun theRestHeartRateOfTheDaytimeWindowsReplacesTheDayAverage() {
+        val signals = daytime(count = 5).copy(
+            avgHeartRateBpm = 110,
+            restingHeartRateBpm = 60,
+            restingHeartRateBaselineBpm = 60,
+            loadedMetrics = setOf(DaySignal.HRV, DaySignal.AVG_HEART_RATE, DaySignal.RESTING_HEART_RATE),
+        )
+        val walkingDay = calculatePhysiologicalStress(signals)
+        val restHr = calculatePhysiologicalStress(signals.copy(daytimeRestHeartRateBpm = 64.0))
+
+        assertEquals(50, walkingDay.averageHeartRateDeltaFromRestingBpm)
+        assertEquals(4, restHr.averageHeartRateDeltaFromRestingBpm)
+        assertTrue(restHr.score!! < walkingDay.score!!)
+    }
+
+    @Test
+    fun aRestHeartRateWithoutTheHrvLoadedIsLeftOut() {
+        val signals = daytime(count = 5).copy(
+            restingHeartRateBpm = 60,
+            restingHeartRateBaselineBpm = 60,
+            daytimeRestHeartRateBpm = 90.0,
+            loadedMetrics = setOf(DaySignal.RESTING_HEART_RATE),
+        )
+        assertEquals(null, calculatePhysiologicalStress(signals).averageHeartRateDeltaFromRestingBpm)
+    }
+
+    @Test
+    fun withoutAnyDaytimeMeanNnTheNightPathAppliesAndNothingIsInvented() {
+        val estimate = calculatePhysiologicalStress(DaySignals())
+        assertEquals(PhysiologicalStressLevel.NEEDS_MORE_DATA, estimate.level)
+        assertEquals(null, estimate.score)
+        assertEquals(PhysiologicalStressConfidence.NO_DATA, estimate.confidence)
     }
 
     private fun workout(): ExerciseData {

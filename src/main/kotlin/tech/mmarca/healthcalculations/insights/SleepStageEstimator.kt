@@ -76,9 +76,14 @@ data class SleepEstimatorConfig(
     val adaptStep: Float = 0.1f,
     val adaptMaxIterations: Int = 8,
     /**
-     * How much the smoothed, normalised LIDS (Winnebeck 2018) pulls the
-     * deep score up and the REM score down. Zero leaves staging to heart
-     * rate alone, as fitted on the Garmin nights.
+     * How much the smoothed, normalised LIDS (Winnebeck 2018,
+     * doi:10.1016/j.cub.2017.11.063) pulls the deep score up and the REM score
+     * down. Zero (the default): LIDS is not in the score, and the features then carry
+     * zeros without [Lids.of] being called (computed only with a weight above 0); validation
+     * against recorded nights is still outstanding (Winnebeck 2018 supports the
+     * feature as an ultradian measure). Zero leaves staging to heart rate
+     * alone, as fitted on the Garmin nights. [WearSleepEstimator.Config] sets
+     * 0.3 for the Wear OS rules path; the trees ([SleepStageModel]) do not read it.
      */
     val lidsWeight: Float = 0f,
     /** Divides the activity before the LIDS conversion: the Wear OS count is about a fifth of Garmin's. */

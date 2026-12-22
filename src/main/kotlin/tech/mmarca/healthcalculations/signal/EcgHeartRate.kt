@@ -11,8 +11,9 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
  * The trace is differenced over 20 ms (which also cancels 50 Hz mains hum
  * at 500 Hz sampling), squared, and summed over 150 ms, the derivative,
  * squaring and moving-window integration of Pan and Tompkins (A real-time QRS
- * detection algorithm, IEEE Trans. Biomed. Eng. 32(3), 1985; their window is
- * 150 ms too); a beat is a peak of that above a share of its upper level, at
+ * detection algorithm, IEEE Trans. Biomed. Eng. 32(3):230-236, 1985,
+ * doi:10.1109/TBME.1985.325532; their window is 150 ms too: the paper is behind a paywall, so
+ * that figure and the 200 ms refractory period below were not re-read here); a beat is a peak of that above a share of its upper level, at
  * least 250 ms after the last one (their refractory period is 200 ms); a trace
  * whose upper level does not stand out from its middle has no beats. The
  * levels and shares below are app heuristics, tuned on synthetic traces.
