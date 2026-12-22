@@ -65,13 +65,14 @@ fun HeartRateRecoveryReason.toUnavailable(): HeartRateRecoveryUnavailable = when
  * Why [session] has no comparable heart-rate recovery, or null when it has one. [reading] is what
  * [calculateHeartRateRecovery] gave for the session's window, or null when it was not run (no
  * window, no read, or a failed read). A session with no stop mark is [NO_STOP_DETECTED][HeartRateRecoveryUnavailable.NO_STOP_DETECTED]
- * whatever the reading says.
+ * whatever the reading says. [endsAtStop] is the one [heartRateRecoveryWindowFor] was given, so the two agree on what a stop is.
  */
 fun heartRateRecoveryUnavailableFor(
     session: ExerciseData,
     reading: HeartRateRecoveryReading?,
+    endsAtStop: Boolean = false,
 ): HeartRateRecoveryUnavailable? {
-    if (heartRateRecoveryWindowFor(session) == null) return HeartRateRecoveryUnavailable.NO_STOP_DETECTED
+    if (heartRateRecoveryWindowFor(session, endsAtStop) == null) return HeartRateRecoveryUnavailable.NO_STOP_DETECTED
     if (reading == null) return HeartRateRecoveryUnavailable.NO_HEART_RATE_AT_STOP
     return reading.unusableReason?.toUnavailable()
 }

@@ -154,4 +154,12 @@ class RouteVo2MaxTest {
         assertEquals(2.15 / 3.6, GradeCost.relativeToLevel(-0.10, true), 0.01)
         assertEquals(GradeCost.relativeToLevel(0.30, false), GradeCost.relativeToLevel(0.9, false), 1e-12)
     }
+
+    @Test
+    fun `a non-finite altitude is a missing altitude, not a NaN estimate`() {
+        val run = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        val level = estimateRouteVo2Max(run, route(6, 200.0), steady(6, 134), whole, 50, 190)!!
+        val broken = route(6, 200.0).map { it.copy(altitudeMeters = Double.NaN) }
+        assertEquals(level, estimateRouteVo2Max(run, broken, steady(6, 134), whole, 50, 190)!!, 1e-9)
+    }
 }

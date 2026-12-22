@@ -133,8 +133,8 @@ private const val MinGradeMetres = 50.0
  */
 private fun stretchGrade(stretch: List<ExerciseRoutePoint>): Double {
     val ends = minOf(GradeEndFixes, stretch.size / 2)
-    val start = stretch.take(ends).mapNotNull { it.altitudeMeters }.medianOrNull() ?: return 0.0
-    val end = stretch.takeLast(ends).mapNotNull { it.altitudeMeters }.medianOrNull() ?: return 0.0
+    val start = stretch.take(ends).mapNotNull { it.altitudeMeters?.takeIf(Double::isFinite) }.medianOrNull() ?: return 0.0
+    val end = stretch.takeLast(ends).mapNotNull { it.altitudeMeters?.takeIf(Double::isFinite) }.medianOrNull() ?: return 0.0
     val run = spacedMetres(stretch)
     if (run < MinGradeMetres) return 0.0
     return ((end - start) / run).coerceIn(-GradeCost.MaxGrade, GradeCost.MaxGrade)
