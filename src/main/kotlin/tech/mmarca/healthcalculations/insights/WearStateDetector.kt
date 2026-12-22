@@ -19,7 +19,7 @@ enum class NotWornReason {
     /** Heart rate was being recorded and the sensor saw no pulse for longer than a dropout. */
     NO_PULSE,
 
-    /** Still by van Hees' rule for two hours or more, and no pulse anywhere in them. */
+    /** Still by the 13 mg rule (see [WearStateDetector]) for two hours or more, and no pulse anywhere in them. App heuristic. */
     STILL_NO_PULSE,
 }
 
@@ -37,15 +37,23 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
 /**
  * Decides, per minute, whether the watch was worn, so a watch on a table
  * or a charger can never be scored as sleep. Instantaneous evidence first
- * (charging, off-body, no pulse), then the published accelerometer rule:
- * van Hees 2013 / GGIR call a window non-wear when the acceleration's
- * standard deviation stays under 13 mg on at least two of three axes for an
- * hour. A wrist in deep sleep can be that still too, so here the rule
+ * (charging, off-body, no pulse), then an accelerometer rule. The
+ * off-body sensor is rule 1 and decides alone where the watch has it.
+ *
+ * The accelerometer rule is GGIR's default, adapted from van Hees et al. 2011
+ * (PLoS One 6(7):e22922, doi:10.1371/journal.pone.0022922): there a 30-minute block
+ * is non-wear when the standard deviation is under 3.0 mg on at least two of the
+ * three axes (or the range under 50 mg); GGIR's later default is a 60-minute window
+ * with 13 mg, which is what [Config] uses. The 13 mg and 60 minutes are GGIR's
+ * choice, not from that paper, and were not re-checked against GGIR's source here.
+ * The pulse condition and the two-hour rule below are app heuristics with no
+ * published source. A wrist in deep sleep can be that still too, so here the rule
  * fires only when no minute of the hour carried a pulse: a table has no
  * pulse, a sleeper does. Without a pulse to tell them apart (no grant, or
  * the watch saving power) the stillness must also last: a sleeper turns
  * within two hours, a watch left on the nightstand does not (in 156 of 158
- * polysomnography nights no still stretch reached two hours).
+ * polysomnography nights no still stretch reached two hours: an observation on
+ * this app's own nights, not a published figure).
  *
  * The window's standard deviation is pooled exactly from the per-minute
  * means and standard deviations the watch sends, weighted by sample count.
@@ -54,9 +62,9 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
 object WearStateDetector {
 
     data class Config(
-        /** The van Hees window, minutes, centred on the minute. GGIR's default hour. */
+        /** The window, minutes, centred on the minute. GGIR's default hour (van Hees 2011 used 30-minute blocks). */
         val windowMinutes: Int = 60,
-        /** GGIR's default: 13 mg. */
+        /** GGIR's default: 13 mg (van Hees 2011: 3.0 mg over 30-minute blocks). */
         val stillSdG: Float = 0.013f,
         /** "At least two of three axes." */
         val stillAxes: Int = 2,

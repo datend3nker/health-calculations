@@ -21,12 +21,21 @@ data class RestingHeartRateSample(
 fun List<RestingHeartRateSample>.dayAverageBpm(): Long? =
     timeBucketedAverageOrNull(time = { it.time }, value = { it.beatsPerMinute.toDouble() })?.roundToLong()
 
+/**
+ * One HRV window. [meanNnMs] is the window's mean NN interval (mean RR) and [moving] says the
+ * window had a step or motion signal; both only matter to daytime stress, which reads windows
+ * taken at rest by their mean NN, not their [rmssdMs] (Castaldo et al. 2019,
+ * doi:10.1186/s12911-019-0742-y). The defaults mean "unknown": no mean NN is no daytime stress
+ * value, and a window not said to be moving counts as at rest.
+ */
 data class HrvSample(
     val time: Instant,
     val rmssdMs: Double,
     val source: String,
     val id: String = "",
     val isOwnEntry: Boolean = false,
+    val meanNnMs: Double? = null,
+    val moving: Boolean = false,
 )
 
 data class HeartRateSummary(

@@ -29,4 +29,22 @@ class DaytimeStressCurveTest {
         assertTrue(daytimeStressCurve(listOf(sample("2026-11-10T09:00:00Z", 30.0)), null).isEmpty())
         assertTrue(daytimeStressCurve(listOf(sample("2026-11-10T09:00:00Z", 30.0)), 0.0).isEmpty())
     }
+
+    @Test
+    fun `mean NN curve drops moving windows and reads percent from the baseline`() {
+        val t = Instant.parse("2026-11-10T09:00:00Z")
+        val curve = daytimeMeanNnStressCurve(
+            listOf(
+                HrvSample(t.plusSeconds(120), 20.0, "t", meanNnMs = 900.0),
+                HrvSample(t, 20.0, "t", meanNnMs = 720.0),
+                HrvSample(t.plusSeconds(60), 20.0, "t", meanNnMs = 500.0, moving = true),
+                HrvSample(t.plusSeconds(180), 20.0, "t"),
+            ),
+            800.0,
+        )
+        assertEquals(2, curve.size)
+        assertEquals(-10.0, curve[0].percentFromBaseline, 1e-9)
+        assertEquals(12.5, curve[1].percentFromBaseline, 1e-9)
+        assertTrue(daytimeMeanNnStressCurve(emptyList(), null).isEmpty())
+    }
 }

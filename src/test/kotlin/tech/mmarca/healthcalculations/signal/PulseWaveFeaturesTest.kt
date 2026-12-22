@@ -284,6 +284,27 @@ class PulseWaveFeaturesTest {
     }
 
     @Test
+    fun `polarity is the waveform skew, the same right way up and upside down`() {
+        val (t, v) = window()
+        val mean = v.average()
+        val inverted = DoubleArray(v.size) { 2 * mean - v[it] }
+        val up = PulseWaveFeatures.diagnose(t, v)
+        val down = PulseWaveFeatures.diagnose(t, inverted)
+        assertTrue("${up.confidence}", up.confidence!!.polarity > 0.0)
+        assertEquals(up.confidence!!.polarity, down.confidence!!.polarity, 1e-6)
+    }
+
+    @Test
+    fun `polarity falls to its floor for a waveform that is not skewed upwards`() {
+        // A pure sine has no skew; its beats are found, but the polarity factor must not be certain.
+        val n = 25 * 40
+        val t = DoubleArray(n) { it * 40.0 }
+        val v = DoubleArray(n) { Math.sin(2 * Math.PI * 1.1 * it / 25.0) }
+        val d = PulseWaveFeatures.diagnose(t, v)
+        d.confidence?.let { assertTrue("${it.polarity}", it.polarity < 0.8) }
+    }
+
+    @Test
     fun `a clean upside-down window with a dicrotic wave is as confident as the right way up one`() {
         val d = diag(dicroticInverted())
         assertTrue(d.upsideDown)

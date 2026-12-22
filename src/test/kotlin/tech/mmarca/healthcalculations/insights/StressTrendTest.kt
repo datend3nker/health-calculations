@@ -67,4 +67,32 @@ class StressTrendTest {
         val windows = listOf(HrvSample(Instant.parse("2026-11-30T10:00:00Z"), 30.0, "t"))
         assertNull(trend(days = 1, windows = windows).single().score)
     }
+
+    private fun restWindows(day: LocalDate, meanNn: Double, moving: Boolean = false, count: Int = 4) =
+        (0 until count).map {
+            HrvSample(
+                time = day.atStartOfDay(zone).plusHours(9L + it).toInstant(),
+                rmssdMs = 25.0,
+                source = "t",
+                meanNnMs = meanNn,
+                moving = moving,
+            )
+        }
+
+    @Test
+    fun `daytime mean NN windows at rest are scored against the daytime baseline`() {
+        val history = (2..29).flatMap { restWindows(end.minusDays(it.toLong()), 850.0) }
+        val calm = trend(days = 1, windows = history + restWindows(end, 850.0)).single()
+        val fast = trend(days = 1, windows = history + restWindows(end, 650.0)).single()
+        assertNotNull(calm.score)
+        assertTrue(fast.score!! > calm.score!!)
+    }
+
+    @Test
+    fun `moving windows are left out and rmssd alone gives no daytime value`() {
+        val history = (2..29).flatMap { restWindows(end.minusDays(it.toLong()), 850.0) }
+        assertNull(trend(days = 1, windows = history + restWindows(end, 650.0, moving = true)).single().score)
+        val rmssdOnly = restWindows(end, 650.0).map { it.copy(meanNnMs = null, rmssdMs = 12.0) }
+        assertNull(trend(days = 1, windows = history + rmssdOnly).single().score)
+    }
 }

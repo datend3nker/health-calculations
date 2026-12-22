@@ -45,12 +45,13 @@ data class WearNap(val session: EstimatedSleepSession) {
  * in the minutes, with the smaller drop of [Config.nightDropBpm], so the
  * first hours of a night nobody estimated yet are not written as a nap.
  *
- * [Config.minNapMinutes] (20) is the one number here with a literature match:
- * a study comparing 5, 10, 20 and 30-minute naps found the clearest benefit
- * at 10 and 20 minutes (reported e.g. in Brooks & Lack, "A brief afternoon
- * nap following nocturnal sleep restriction", Sleep 29(6), 2006). That study
- * picks a *best* nap length, not a *minimum detectable* one, so the match is
- * loose. Every other number in [Config] is this app's own choice.
+ * [Config.minNapMinutes] (20) is an app heuristic with no published source: a
+ * shorter still, low-pulse stretch is too easily a pause at a desk. The nap
+ * studies do not set it. Brooks & Lack (Sleep 29(6):831-840, 2006,
+ * doi:10.1093/sleep/29.6.831) compared 24 young good sleepers' naps of exactly 5,
+ * 10, 20 and 30 minutes of *sleep* after a night cut to about 5 hours and found the 10-minute nap
+ * most recuperative overall; it says nothing about the shortest nap worth
+ * detecting from a wrist. Every number in [Config] is this app's own choice.
  */
 object WearNaps {
 

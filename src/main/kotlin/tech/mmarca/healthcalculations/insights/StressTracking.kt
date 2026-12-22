@@ -123,11 +123,18 @@ data class PhysiologicalStressEstimate(
 /**
  * A 0–100 stress score: HRV and resting heart rate against the personal
  * baseline, plus training, sleep and other context. Weights, thresholds and
- * levels: app heuristic, not validated. Not a clinical stress measure.
+ * levels (including the steps for the daytime mean NN, which are not the night
+ * rMSSD's): app heuristic, not validated. Not a clinical stress measure.
  *
- * Evidence, concept only: heart rate and HRV change under acute mental stress (Castaldo et al. 2019,
- * BMC Med Inform Decis Mak 19:12, PMID 30654799, 42 students, exam stress). No published source for this
- * score, its weights, thresholds or levels.
+ * Daytime: from the daytime windows taken at rest, the score reads the mean NN interval
+ * ([DaySignals.daytimeMeanNnMs], against its own baseline) and the heart rate, never a 60 s rMSSD.
+ * Castaldo et al. 2019 (BMC Med Inform Decis Mak 19:12, doi:10.1186/s12911-019-0742-y, PMID 30654799,
+ * 42 students, exam stress) found MeanNN, StdNN, MeanHR, StdHR, HF and SD2 consistent over excerpts of
+ * 5 down to 1 min, and rMSSD not among them. The night rMSSD ([DaySignals.hrvRmssdMs]) is the path
+ * without daytime windows. Which minutes are at rest is the caller's: windows flagged
+ * [tech.mmarca.healthcalculations.model.HrvSample.moving] are left out before they get here, and an
+ * unflagged window counts as at rest. No published source for this score, its weights, thresholds or
+ * levels.
  */
 fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate {
     var rawScore = 32
@@ -140,13 +147,25 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
     val hrvPercent = if (hasDaytimeHrv(data)) daytimeHrvPercentFromBaseline(data) else hrvPercentFromBaseline(data)
     if (hrvPercent != null) {
         signalCount += 1
-        rawScore += when {
-            hrvPercent <= -30 -> 34
-            hrvPercent <= -15 -> 22
-            hrvPercent <= -7 -> 10
-            hrvPercent >= 20 -> -8
-            hrvPercent >= 8 -> -5
-            else -> -3
+        // Night rMSSD swings far wider than a daytime mean NN, so the two get their own steps.
+        rawScore += if (hasDaytimeHrv(data)) {
+            when {
+                hrvPercent <= -20 -> 34
+                hrvPercent <= -10 -> 22
+                hrvPercent <= -5 -> 10
+                hrvPercent >= 10 -> -8
+                hrvPercent >= 5 -> -5
+                else -> -3
+            }
+        } else {
+            when {
+                hrvPercent <= -30 -> 34
+                hrvPercent <= -15 -> 22
+                hrvPercent <= -7 -> 10
+                hrvPercent >= 20 -> -8
+                hrvPercent >= 8 -> -5
+                else -> -3
+            }
         }
         factors += when {
             hrvPercent < 0 -> "HRV is ${abs(hrvPercent)}% below your usual baseline."
@@ -408,11 +427,11 @@ fun calculatePhysiologicalStress(data: DaySignals): PhysiologicalStressEstimate 
 private const val MinimumDaytimeWindowsForConfidence = 3
 
 /**
- * True when the day carries a daytime rMSSD; the night scalar is then not read for stress. A
- * window count without that rMSSD (too few windows for a daily value) is no daytime HRV: the
+ * True when the day carries a daytime mean NN; the night scalar is then not read for stress. A
+ * window count without that mean NN (too few windows for a daily value) is no daytime HRV: the
  * night path applies, and the two are never averaged.
  */
-private fun hasDaytimeHrv(data: DaySignals): Boolean = data.daytimeHrvRmssdMs != null
+private fun hasDaytimeHrv(data: DaySignals): Boolean = data.daytimeMeanNnMs != null
 
 /**
  * The daytime value against the daytime baseline. Without that baseline it is
@@ -420,8 +439,8 @@ private fun hasDaytimeHrv(data: DaySignals): Boolean = data.daytimeHrvRmssdMs !=
  * higher.
  */
 private fun daytimeHrvPercentFromBaseline(data: DaySignals): Int? {
-    val hrv = data.daytimeHrvRmssdMs ?: return null
-    val baseline = data.daytimeHrvBaselineRmssdMs ?: return null
+    val hrv = data.daytimeMeanNnMs ?: return null
+    val baseline = data.daytimeMeanNnBaselineMs ?: return null
     if (DaySignal.HRV !in data.loadedMetrics || hrv <= 0.0 || baseline <= 0.0) return null
     return ((hrv - baseline) / baseline * 100.0).roundToInt()
 }
@@ -446,13 +465,10 @@ private fun restingHeartRateDelta(data: DaySignals): Int? {
 }
 
 private fun averageHeartRateDeltaFromResting(data: DaySignals): Int? {
-    if (
-        DaySignal.AVG_HEART_RATE !in data.loadedMetrics ||
-        data.avgHeartRateBpm <= 0 ||
-        data.restingHeartRateBpm <= 0
-    ) {
-        return null
-    }
+    if (data.restingHeartRateBpm <= 0) return null
+    val rest = data.daytimeRestHeartRateBpm?.takeIf { it > 0.0 && data.daytimeMeanNnMs != null }
+    if (rest != null) return Math.round(rest - data.restingHeartRateBpm).toInt().takeIf { it >= 0 }
+    if (DaySignal.AVG_HEART_RATE !in data.loadedMetrics || data.avgHeartRateBpm <= 0) return null
     return (data.avgHeartRateBpm - data.restingHeartRateBpm)
         .toInt()
         .takeIf { it >= 0 }
@@ -532,11 +548,11 @@ private fun stressDataCoverage(data: DaySignals): Pair<List<String>, List<Stress
     }
     if (DaySignal.HRV in data.loadedMetrics && hasDaytimeHrv(data)) {
         val count = data.daytimeHrvSampleCount.toDouble()
-        if (data.daytimeHrvRmssdMs != null && data.daytimeHrvBaselineRmssdMs != null) {
-            coverage += "HRV used ${data.daytimeHrvSampleCount} daytime windows, held against your daytime baseline."
+        if (data.daytimeMeanNnMs != null && data.daytimeMeanNnBaselineMs != null) {
+            coverage += "Mean beat interval used ${data.daytimeHrvSampleCount} daytime windows at rest, held against your daytime baseline."
             items += StressListItem(StressItemTemplate.COVERAGE_DAYTIME_HRV_POINTS, listOf(count))
         } else {
-            coverage += "HRV used ${data.daytimeHrvSampleCount} daytime windows, but there is no daytime baseline yet, so they were not scored."
+            coverage += "Mean beat interval used ${data.daytimeHrvSampleCount} daytime windows at rest, but there is no daytime baseline yet, so they were not scored."
             items += StressListItem(StressItemTemplate.COVERAGE_DAYTIME_HRV_NO_BASELINE, listOf(count))
         }
     } else if (DaySignal.HRV in data.loadedMetrics) {

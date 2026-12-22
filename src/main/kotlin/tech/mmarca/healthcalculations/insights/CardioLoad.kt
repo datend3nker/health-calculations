@@ -239,7 +239,8 @@ private fun calculateTrimp(
  * b = 1.92 for men, a = 0.86, b = 1.67 for women. Morton, Fitz-Clarke and
  * Banister, "Modeling human performance in running", J Appl Physiol
  * 1990;69(3):1171–1177, doi:10.1152/jappl.1990.69.3.1171; the constants as
- * restated in doi:10.2147/CIA.S211568. Without a recorded sex, the mean of
+ * restated in Temprado et al. 2019, Clin Interv Aging 14:1503-1514, doi:10.2147/CIA.S211568 (a secondary
+ * source; which paper first gave the constants was not checked). Without a recorded sex, the mean of
  * the men's and women's weighting: an app choice, the paper gives none.
  */
 const val BanisterTrimpUrl = "https://pmc.ncbi.nlm.nih.gov/articles/PMC6561225/"

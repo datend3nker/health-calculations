@@ -113,6 +113,10 @@ data class CuffEstimateResult(
  * every refit keeps the sign of each feature's effect. The thresholds are app heuristics, not a standard, and a
  * pass is a gate for showing a labelled experimental estimate, not a claim of accuracy. Pure.
  *
+ * Pairs: a calibration point is 3 cuff readings per point (Lee et al. 2021, Clin Hypertens 27:4,
+ * doi:10.1186/s40885-020-00158-8; see [CuffPulseWavePairing]); the 10 pairs here are for validation ([MIN_PAIRS], an app
+ * heuristic), counted over many such readings.
+ *
  * Evidence: not the ESH protocol for cuffless devices, which also tests calibration stability over time (Stergiou et al.,
  * J Hypertens 2023;41:2074, doi:10.1097/HJH.0000000000003483). App heuristic: no published source for
  * [MIN_PAIRS], [MAX_PAIRS], [MIN_IMPROVEMENT], [MAX_GAP_MILLIS] or [MAX_MOTION_LEVEL].

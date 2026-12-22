@@ -17,7 +17,7 @@ data class HrvWindowResult(
  * RMSSD is the root mean square of the differences between successive
  * normal-to-normal intervals. Its definition and the need to remove ectopic
  * beats before computing it are standard (Task Force of the ESC and NASPE,
- * "Heart rate variability: standards of measurement", Circulation 93(5),
+ * "Heart rate variability: standards of measurement", Circulation 93(5):1043-1065,
  * 1996, doi:10.1161/01.CIR.93.5.1043). The field's usual normative tables
  * (e.g. Shaffer & Ginsberg, "An Overview of Heart Rate Variability Metrics
  * and Norms", Frontiers in Public Health 5:258, 2017,

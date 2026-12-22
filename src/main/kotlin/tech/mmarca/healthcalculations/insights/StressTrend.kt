@@ -31,13 +31,13 @@ data class StressTrendDay(
 /**
  * The physiological stress score of each of the [days] days up to and including [endDate], oldest
  * first, from the figures a range read gives without opening each day: the daily resting heart rate,
- * the daily night HRV, the daily mean heart rate, the daytime still HRV windows, the sleep sessions
+ * the daily night HRV, the daily mean heart rate, the daytime HRV windows (read by their mean NN, at rest only: a window flagged [HrvSample.moving] or without a mean NN is not used), the sleep sessions
  * (they tell night from day windows) and the workouts. Each day is scored by
  * [calculatePhysiologicalStress], so the score is the day screen's, minus what only a full day read has
  * (sleep, hydration, nutrition, temperature, weekly load); a day screen's own score can differ a little.
  *
  * Baselines are the same as the day's: the lower median of the resting rate and the median night HRV
- * over the [StressTrendBaselineDays] days before the day, and [daytimeRmssdBaseline] for the daytime
+ * over the [StressTrendBaselineDays] days before the day, and [daytimeMeanNnBaseline] for the daytime
  * windows. The inputs should reach [StressTrendBaselineDays] days before the first day shown.
  */
 fun stressTrend(
@@ -53,9 +53,8 @@ fun stressTrend(
 ): List<StressTrendDay> {
     val restingByDate = dailyRestingHeartRate.filter { it.bpm > 0L }.associate { it.date to it.bpm }
     val hrvByDate = dailyHrv.filter { it.rmssdMs > 0.0 }.associate { it.date to it.rmssdMs }
-    val daytimeByDate = daytimeRmssdByDate(sleepSessions, daytimeHrvWindows, zone)
-    val daytimeWindowCount = daytimeHrvWindows
-        .filter { w -> w.rmssdMs > 0.0 && sleepSessions.none { !w.time.isBefore(it.startTime) && !w.time.isAfter(it.endTime) } }
+    val daytimeByDate = daytimeMeanNnByDate(sleepSessions, daytimeHrvWindows, zone)
+    val daytimeWindowCount = atRestDaytimeWindows(sleepSessions, daytimeHrvWindows)
         .groupingBy { it.time.atZone(zone).toLocalDate() }
         .eachCount()
     val workoutsByDate = workouts.groupBy { it.startTime.atZone(zone).toLocalDate() }
@@ -81,8 +80,9 @@ fun stressTrend(
                 .filter { (d, _) -> d >= before && d < date }.values.lowerMedianOrNull(),
             hrvRmssdMs = night,
             hrvBaselineRmssdMs = hrvByDate.filter { (d, _) -> d >= before && d < date }.values.medianOrNull(),
-            daytimeHrvRmssdMs = daytime,
-            daytimeHrvBaselineRmssdMs = if (daytime != null) daytimeRmssdBaseline(daytimeByDate, date) else null,
+            daytimeMeanNnMs = daytime,
+            daytimeMeanNnBaselineMs = if (daytime != null) daytimeMeanNnBaseline(daytimeByDate, date) else null,
+            daytimeRestHeartRateBpm = daytime?.let { 60_000.0 / it },
             daytimeHrvSampleCount = if (daytime != null) daytimeWindowCount[date] ?: 0 else 0,
             workouts = workoutsByDate[date].orEmpty(),
         )

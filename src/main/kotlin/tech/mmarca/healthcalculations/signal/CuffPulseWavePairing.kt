@@ -59,8 +59,10 @@ data class CalibrationStatus(
  * distance of the window's middle from the reading's time. A window pairs with one reading only, and the
  * readings are served oldest first, so a series of readings in a row each take their own window.
  *
- * A calibration is complete with [REQUIRED_PAIRS] pairs inside [VALID_MILLIS] of the newest, like the
- * three cuff measurements a watch maker asks for, and holds for [VALID_MILLIS] after the newest pair.
+ * A calibration point is 3 cuff readings (Lee et al. 2021, Clin Hypertens 27:4, doi:10.1186/s40885-020-00158-8:
+ * "measure BP three times at least 2 min apart" during calibration). It is complete with [REQUIRED_PAIRS] pairs
+ * inside [VALID_MILLIS] of the newest and holds for [VALID_MILLIS] after the newest pair; the 30 days and the
+ * tolerances are app heuristics. The 10 pairs [CuffEstimateValidation.MIN_PAIRS] asks for are the validation's, not a calibration's.
  */
 object CuffPulseWavePairing {
 

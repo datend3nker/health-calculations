@@ -7,6 +7,12 @@ package tech.mmarca.healthcalculations.insights
  * once smoothed over half an hour rises and falls with the ultradian
  * NREM/REM cycle: the stillest stretches are the deepest sleep, the
  * twitching ones REM. A stage prior from the wrist alone.
+ *
+ * Winnebeck et al. show that LIDS exposes the ultradian sleep cycle in wrist
+ * movement of >16,000 real-life sleep bouts; they did not test it as a stage
+ * classifier. Here it is computed, but its weight in the stage score is 0 in
+ * [SleepEstimatorConfig]'s default (see [SleepEstimatorConfig.lidsWeight]):
+ * validation against recorded nights is still outstanding.
  */
 object Lids {
 

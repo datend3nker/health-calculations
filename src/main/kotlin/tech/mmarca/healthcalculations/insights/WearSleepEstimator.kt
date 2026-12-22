@@ -21,7 +21,11 @@ object WearSleepEstimator {
     data class Config(
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
         val window: SptWindowDetector.Config = SptWindowDetector.Config(),
-        /** LIDS joins the staging: the Wear OS count is about a fifth of Garmin's, hence the scale. */
+        /**
+         * LIDS joins the rules' staging here at 0.3 (not validated against recorded nights, an app
+         * heuristic; see [SleepEstimatorConfig.lidsWeight]): the Wear OS count is about a fifth of Garmin's,
+         * hence the scale.
+         */
         val stages: SleepEstimatorConfig = SleepEstimatorConfig(lidsWeight = 0.3f, lidsActivityScale = 0.2f),
         /** The stages from [SleepStageModel]'s trees rather than the rules, where the night has a pulse for them. */
         val stageModel: Boolean = true,

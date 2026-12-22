@@ -12,10 +12,12 @@ import tech.mmarca.healthcalculations.preferences.BiologicalSex
 const val DefaultWeeklyIntensityMinutesTarget = 150
 
 /**
- * Intensity by heart rate reserve (Karvonen 1957, PMID 13470504).
- * Moderate 40–59 %, vigorous 60–89 %: ACSM, Garber et al. 2011,
- * doi:10.1249/MSS.0b013e318213fefb, Table 1. Read via Garzon et al. 2017,
- * doi:10.1016/j.jshs.2015.12.004.
+ * Intensity by heart rate reserve (Karvonen, Kentala and Mustala, Ann Med Exp Biol Fenn 1957;35:307-315,
+ * PMID 13470504, no DOI). Moderate 40–59 %, vigorous 60–89 %: the ACSM position stand, Garber et al.
+ * 2011, Med Sci Sports Exerc 43(7):1334-1359, doi:10.1249/MSS.0b013e318213fefb (its intensity
+ * classification; the table number was not checked). The numbers were read where Garzon et al. 2017
+ * (J Sport Health Sci, doi:10.1016/j.jshs.2015.12.004) reprint the ACSM scale: that paper is a secondary
+ * source, not the origin.
  */
 private const val ModerateHeartRateReserveThreshold = 0.40
 private const val VigorousHeartRateReserveThreshold = 0.60

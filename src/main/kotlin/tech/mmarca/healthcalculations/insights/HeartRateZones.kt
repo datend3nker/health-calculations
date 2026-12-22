@@ -13,8 +13,10 @@ const val GarberIntensityClassesUrl = "https://doi.org/10.1249/MSS.0b013e318213f
  * Garber et al., "Quantity and quality of exercise for developing and
  * maintaining cardiorespiratory, musculoskeletal, and neuromotor fitness in
  * apparently healthy adults", ACSM position stand, Med Sci Sports Exerc
- * 2011;43(7):1334-1359, doi:10.1249/MSS.0b013e318213fefb, table 4. With a
- * resting rate the zones are shares of the heart rate reserve (Karvonen),
+ * 2011;43(7):1334-1359, doi:10.1249/MSS.0b013e318213fefb (its intensity
+ * classification; the table number was not checked). With a
+ * resting rate the zones are shares of the heart rate reserve (Karvonen et al.
+ * 1957, Ann Med Exp Biol Fenn 35:307-315, PMID 13470504),
  * without one shares of the maximum. Very light has no lower bound in the
  * table; here it starts at rest, or at nothing.
  *
