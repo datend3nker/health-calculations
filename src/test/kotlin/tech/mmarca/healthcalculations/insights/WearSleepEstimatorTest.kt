@@ -91,4 +91,9 @@ class WearSleepEstimatorTest {
 
         assertEquals(WearSleepEstimator.estimate(rows), WearSleepEstimator.estimate(shuffled))
     }
+
+    @Test
+    fun `LIDS stays out of the rules' staging until validated`() {
+        assertEquals(0f, WearSleepEstimator.Config().stages.lidsWeight, 0f)
+    }
 }

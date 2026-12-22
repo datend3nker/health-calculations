@@ -82,8 +82,9 @@ data class SleepEstimatorConfig(
      * zeros without [Lids.of] being called (computed only with a weight above 0); validation
      * against recorded nights is still outstanding (Winnebeck 2018 supports the
      * feature as an ultradian measure). Zero leaves staging to heart rate
-     * alone, as fitted on the Garmin nights. [WearSleepEstimator.Config] sets
-     * 0.3 for the Wear OS rules path; the trees ([SleepStageModel]) do not read it.
+     * alone, as fitted on the Garmin nights. [WearSleepEstimator.Config] keeps 0
+     * too (unvalidated: weight 0 until validated against recorded nights); the trees
+     * ([SleepStageModel]) do not read it.
      */
     val lidsWeight: Float = 0f,
     /** Divides the activity before the LIDS conversion: the Wear OS count is about a fifth of Garmin's. */
