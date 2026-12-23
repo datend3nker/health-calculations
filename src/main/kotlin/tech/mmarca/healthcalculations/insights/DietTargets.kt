@@ -49,13 +49,17 @@ enum class DietWarning {
     /** The asked weekly rate was above the cap and was lowered to it. */
     RATE_CAPPED,
 
-    /** The computed energy was raised to the floor; the rate is slower than asked. */
+    /**
+     * The computed energy was raised to the floor: a loss is slower than asked, a gain faster.
+     * The floor comes before the rate cap; a gain it pushes past the cap also has
+     * [RATE_ABOVE_CAP].
+     */
     RAISED_TO_ENERGY_FLOOR,
 
     /** The user's energy is under the floor. */
     BELOW_ENERGY_FLOOR,
 
-    /** The user's energy changes weight faster than the cap. */
+    /** The energy changes weight faster than the cap (the user's own, or a floor's). */
     RATE_ABOVE_CAP,
 
     /** The user's energy is a deficit although weight loss is blocked for them. */
@@ -72,6 +76,9 @@ enum class DietWarning {
 
     /** Measured and formula expenditure differ by over 30 %: check the food log. */
     MEASURED_FAR_FROM_FORMULA,
+
+    /** The measured expenditure is implausible and was not used. */
+    MEASURED_OUT_OF_RANGE,
 }
 
 sealed interface DietPlan {
@@ -146,21 +153,34 @@ object DietTargetCalculator {
     const val FibreGrams = 25.0
     const val MeasuredDivergenceShare = 0.3
 
+    /** A measured expenditure outside this is taken for a logging error (app heuristic). */
+    val PlausibleExpenditureKcal = 800.0..8000.0
+
     fun plan(request: DietRequest, profile: BodyProfile, today: LocalDate = LocalDate.now()): DietPlan {
+        val unusable = setOfNotNull(
+            BmrInput.WEIGHT.takeIf { profile.weightKg?.let { !it.isFinite() || it <= 0.0 } != false },
+            BmrInput.HEIGHT.takeIf { profile.heightCm?.let { !it.isFinite() || it <= 0.0 } != false },
+        )
         val screening = PlannerScreening.screen(request.answers, profile, today)
         val verdict = if (request.goal == DietGoal.WEIGHT_LOSS) screening.weightLoss else screening.targets
-        if (verdict.level == ScreeningLevel.BLOCK) return DietPlan.Blocked(verdict.reasons)
-        val missing = profile.bmrMissingInputs(today)
-        val bmr = profile.basalMetabolicRateKcal(today)
-        if (bmr == null) return DietPlan.MissingInputs(missing)
+        // A missing body size is asked for, not reported as a block.
+        val blocking = verdict.reasons - ScreeningReason.BODY_SIZE_UNKNOWN
+        if (verdict.level == ScreeningLevel.BLOCK && blocking.isNotEmpty()) {
+            return DietPlan.Blocked(verdict.reasons)
+        }
+        if (unusable.isNotEmpty()) return DietPlan.MissingInputs(profile.bmrMissingInputs(today) + unusable)
 
         val warnings = mutableSetOf<DietWarning>()
-        val formula = bmr * request.activity.factor
-        val measured = request.measuredExpenditureKcal?.takeIf { it.isFinite() && it > 0.0 }
-        if (measured != null && abs(measured - formula) > formula * MeasuredDivergenceShare) {
+        val given = request.measuredExpenditureKcal
+        val measured = given?.takeIf { it in PlausibleExpenditureKcal }
+        if (given != null && measured == null) warnings += DietWarning.MEASURED_OUT_OF_RANGE
+        // Sex and age are only needed where the formula has to give the maintenance.
+        val formula = profile.basalMetabolicRateKcal(today)?.let { it * request.activity.factor }
+        val maintenance = measured ?: formula
+            ?: return DietPlan.MissingInputs(profile.bmrMissingInputs(today))
+        if (measured != null && formula != null && abs(measured - formula) > formula * MeasuredDivergenceShare) {
             warnings += DietWarning.MEASURED_FAR_FROM_FORMULA
         }
-        val maintenance = measured ?: formula
         val weight = profile.weightKg!!
         val energy = energy(request, profile, maintenance, warnings)
         if (energy < maintenance && screening.weightLoss.level == ScreeningLevel.BLOCK) {
@@ -217,6 +237,7 @@ object DietTargetCalculator {
         // Only a gain may be raised above maintenance: a floor must not turn a diet into a surplus.
         val raised = if (request.goal == DietGoal.MUSCLE_GAIN) floor else min(floor, maintenance)
         if (raised > computed) warnings += DietWarning.RAISED_TO_ENERGY_FLOOR
+        if (raised - maintenance > kcalPerDay(MaxGainRatePercent) + 1.0) warnings += DietWarning.RATE_ABOVE_CAP
         return max(computed, raised)
     }
 

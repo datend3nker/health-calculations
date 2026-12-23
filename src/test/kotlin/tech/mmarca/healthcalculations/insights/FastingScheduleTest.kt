@@ -110,4 +110,13 @@ class FastingScheduleTest {
         )
         assertEquals(500.0, FastingPlan.WeeklyLowDays.lowDayEnergyKcal(2000.0), 0.0)
     }
+
+    @Test
+    fun `changing the caller's days does not change the plan`() {
+        val days = mutableSetOf(DayOfWeek.MONDAY)
+        val plan = FastingPlan.WeeklyLowDays(days)
+        days.clear()
+        assertEquals(setOf(DayOfWeek.MONDAY), plan.lowDays)
+        assertEquals(FastingPhase.LOW_ENERGY_DAY, plan.stateAt(at("2026-06-08T15:00"), vienna).phase)
+    }
 }

@@ -22,6 +22,9 @@ enum class ScreeningReason {
     AGE_UNKNOWN,
     UNDERWEIGHT,
 
+    /** No usable weight or height, so underweight could not be checked. */
+    BODY_SIZE_UNKNOWN,
+
     /** Older than the 19 to 78 years the energy equation was derived on. */
     ABOVE_STUDIED_AGE,
 }
@@ -46,6 +49,7 @@ data class PlannerEligibility(
  * - Underweight is a body mass index under 18.5 (World Health Organization).
  * - The ages follow the 19 to 78 years of Mifflin et al., doi:10.1093/ajcn/51.2.241. A profile
  *   holds the birth year only, so an age under [MinAge] may still be 17 and is blocked.
+ * - Without a weight and height, fasting and weight loss are blocked until they are given.
  * - Blocking every target (not only fasting) and warning rather than blocking a diet with
  *   diabetes are app heuristics.
  */
@@ -77,21 +81,22 @@ object PlannerScreening {
             if (answers.type1Diabetes) add(ScreeningReason.TYPE_1_DIABETES)
             if (answers.insulinOrSulfonylurea) add(ScreeningReason.INSULIN_OR_SULFONYLUREA)
         }
-        val underweight = setOfNotNull(ScreeningReason.UNDERWEIGHT.takeIf { isUnderweight(profile) })
+        val bodySize = setOfNotNull(bodySizeReason(profile))
         val older = setOfNotNull(
             ScreeningReason.ABOVE_STUDIED_AGE.takeIf { age != null && age > MaxStudiedAge },
         )
         return PlannerEligibility(
-            fasting = verdict(block = common + medication + underweight, warn = older),
-            weightLoss = verdict(block = common + underweight, warn = medication + older),
+            fasting = verdict(block = common + medication + bodySize, warn = older),
+            weightLoss = verdict(block = common + bodySize, warn = medication + older),
             targets = verdict(block = common, warn = medication + older),
         )
     }
 
-    private fun isUnderweight(profile: BodyProfile): Boolean {
-        val weight = profile.weightKg ?: return false
-        val heightM = (profile.heightCm ?: return false) / 100.0
-        return weight / (heightM * heightM) < UnderweightBmi
+    private fun bodySizeReason(profile: BodyProfile): ScreeningReason? {
+        val weight = profile.weightKg?.takeIf { it.isFinite() && it > 0.0 }
+        val heightM = profile.heightCm?.takeIf { it.isFinite() && it > 0.0 }?.let { it / 100.0 }
+        if (weight == null || heightM == null) return ScreeningReason.BODY_SIZE_UNKNOWN
+        return ScreeningReason.UNDERWEIGHT.takeIf { weight / (heightM * heightM) < UnderweightBmi }
     }
 
     private fun verdict(block: Set<ScreeningReason>, warn: Set<ScreeningReason>): ScreeningVerdict {

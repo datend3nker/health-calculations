@@ -130,4 +130,32 @@ class DietTargetsTest {
         val asked = request(DietGoal.GENERAL_HEALTH).copy(overrides = DietOverrides(energyKcal = 1800.0))
         assertTrue(DietWarning.DEFICIT_NOT_ADVISED in targets(asked, profile.copy(weightKg = 55.0)).warnings)
     }
+
+    @Test
+    fun `an unusable body size is asked for`() {
+        listOf(0.0, Double.NaN, null).forEach { weight ->
+            assertEquals(
+                DietPlan.MissingInputs(setOf(BmrInput.WEIGHT)),
+                DietTargetCalculator.plan(request(DietGoal.WEIGHT_LOSS), profile.copy(weightKg = weight), today),
+            )
+        }
+    }
+
+    @Test
+    fun `a measured expenditure needs no sex, an implausible one is not used`() {
+        val measured = request(DietGoal.GENERAL_HEALTH).copy(measuredExpenditureKcal = 2500.0)
+        assertEquals(2500.0, targets(measured, profile.copy(sex = null)).energyKcal, 0.001)
+        val wild = targets(measured.copy(measuredExpenditureKcal = 1e9))
+        assertEquals(MaintenanceSource.FORMULA, wild.maintenanceSource)
+        assertTrue(DietWarning.MEASURED_OUT_OF_RANGE in wild.warnings)
+    }
+
+    @Test
+    fun `a gain the floor pushes past the cap says so`() {
+        val asked = request(DietGoal.MUSCLE_GAIN)
+            .copy(measuredExpenditureKcal = 2000.0, fatFreeMassKg = 65.0, exerciseKcalPerDay = 1700.0)
+        val result = targets(asked)
+        assertEquals(3650.0, result.energyKcal, 0.001)
+        assertTrue(DietWarning.RATE_ABOVE_CAP in result.warnings)
+    }
 }

@@ -75,4 +75,12 @@ class PlannerScreeningTest {
     fun `above the studied age warns`() {
         assertEquals(ScreeningLevel.WARN, screen(profile = adult.copy(birthYear = 1940)).targets.level)
     }
+
+    @Test
+    fun `without a weight or height nothing that could underfeed is allowed`() {
+        val result = screen(profile = adult.copy(heightCm = null))
+        assertEquals(setOf(ScreeningReason.BODY_SIZE_UNKNOWN), result.fasting.reasons)
+        assertEquals(ScreeningLevel.BLOCK, result.weightLoss.level)
+        assertEquals(ScreeningLevel.ALLOW, result.targets.level)
+    }
 }

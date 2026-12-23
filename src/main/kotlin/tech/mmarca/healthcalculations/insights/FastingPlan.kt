@@ -3,6 +3,7 @@ package tech.mmarca.healthcalculations.insights
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalTime
+import java.util.Collections
 
 /**
  * A fasting plan: a daily eating window, or low-energy days in a week.
@@ -66,10 +67,19 @@ sealed interface FastingPlan {
      * a fast from all food, see [lowDayEnergyKcal]. The two days may not follow each other, an
      * app heuristic (Harvie's trial used consecutive ones).
      */
-    data class WeeklyLowDays(val lowDays: Set<DayOfWeek>) : FastingPlan {
+    class WeeklyLowDays(lowDays: Set<DayOfWeek>) : FastingPlan {
+        /** A copy the caller cannot change, so a plan stays as it was checked. */
+        val lowDays: Set<DayOfWeek> = Collections.unmodifiableSet(HashSet(lowDays))
+
         init {
-            require(isValid(lowDays)) { "low-energy days not allowed" }
+            require(isValid(this.lowDays)) { "low-energy days not allowed" }
         }
+
+        override fun equals(other: Any?): Boolean = other is WeeklyLowDays && other.lowDays == lowDays
+
+        override fun hashCode(): Int = lowDays.hashCode()
+
+        override fun toString(): String = "WeeklyLowDays($lowDays)"
 
         companion object {
             const val MaxLowDays = 2
@@ -85,7 +95,7 @@ sealed interface FastingPlan {
 
             /** The plan, or null when the chosen days are not allowed. */
             fun of(lowDays: Set<DayOfWeek>): WeeklyLowDays? =
-                if (isValid(lowDays)) WeeklyLowDays(lowDays.toSet()) else null
+                if (isValid(lowDays)) WeeklyLowDays(lowDays) else null
 
             fun lowDayEnergyKcal(maintenanceKcal: Double): Double = maintenanceKcal * LowDayEnergyShare
         }

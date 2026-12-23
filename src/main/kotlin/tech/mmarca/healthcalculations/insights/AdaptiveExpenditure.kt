@@ -31,7 +31,7 @@ sealed interface ExpenditureEstimate {
  * mean intake minus the energy the weight trend (least squares) stands for.
  *
  * Days without complete food data are left out, never counted as zero; the mean assumes they
- * were like the others. The result carries the logging's error, and the energy per kilogram is
+ * were like the others. A day logged as zero is taken as not logged. The result carries the logging's error, and the energy per kilogram is
  * an approximation: 7700 kcal/kg (the 3500 kcal per pound rule) roughly fits people with more
  * than 30 kg of body fat and overstates the energy in leaner people's weight change, and the
  * first weeks of a diet move mostly water (Hall, Int J Obes 2008;32:573,
