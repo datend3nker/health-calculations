@@ -56,7 +56,7 @@ enum class DietWarning {
      */
     RAISED_TO_ENERGY_FLOOR,
 
-    /** The user's energy is under the floor. */
+    /** The energy is under the floor (the user's own, or a maintenance already under it). */
     BELOW_ENERGY_FLOOR,
 
     /** The energy changes weight faster than the cap (the user's own, or a floor's). */
@@ -163,18 +163,24 @@ object DietTargetCalculator {
         )
         val screening = PlannerScreening.screen(request.answers, profile, today)
         val verdict = if (request.goal == DietGoal.WEIGHT_LOSS) screening.weightLoss else screening.targets
-        // A missing body size is asked for, not reported as a block.
-        val blocking = verdict.reasons - ScreeningReason.BODY_SIZE_UNKNOWN
-        if (verdict.level == ScreeningLevel.BLOCK && blocking.isNotEmpty()) {
+        // The level alone will not do: the reasons also hold the warnings, and a missing body size
+        // is asked for rather than reported as a block.
+        val underweightLoss = request.goal == DietGoal.WEIGHT_LOSS &&
+            ScreeningReason.UNDERWEIGHT in verdict.reasons
+        if (screening.targets.level == ScreeningLevel.BLOCK || underweightLoss) {
             return DietPlan.Blocked(verdict.reasons)
         }
-        if (unusable.isNotEmpty()) return DietPlan.MissingInputs(profile.bmrMissingInputs(today) + unusable)
-
-        val warnings = mutableSetOf<DietWarning>()
         val given = request.measuredExpenditureKcal
         val measured = given?.takeIf { it in PlausibleExpenditureKcal }
+        if (unusable.isNotEmpty()) {
+            val forFormula = if (measured == null) profile.bmrMissingInputs(today) else emptySet()
+            return DietPlan.MissingInputs(forFormula + unusable)
+        }
+
+        val warnings = mutableSetOf<DietWarning>()
         if (given != null && measured == null) warnings += DietWarning.MEASURED_OUT_OF_RANGE
-        // Sex and age are only needed where the formula has to give the maintenance.
+        // Sex is only needed where the formula has to give the maintenance; screening needs the age
+        // either way, as it is what keeps under-18s out.
         val formula = profile.basalMetabolicRateKcal(today)?.let { it * request.activity.factor }
         val maintenance = measured ?: formula
             ?: return DietPlan.MissingInputs(profile.bmrMissingInputs(today))
@@ -183,6 +189,8 @@ object DietTargetCalculator {
         }
         val weight = profile.weightKg!!
         val energy = energy(request, profile, maintenance, warnings)
+        // Also a suggestion: one kept at a maintenance that is itself under the floor.
+        if (energy < energyFloor(request, profile.sex)) warnings += DietWarning.BELOW_ENERGY_FLOOR
         if (energy < maintenance && screening.weightLoss.level == ScreeningLevel.BLOCK) {
             warnings += DietWarning.DEFICIT_NOT_ADVISED
         }
@@ -220,7 +228,6 @@ object DietTargetCalculator {
         val floor = energyFloor(request, profile.sex)
         val own = request.overrides.energyKcal?.takeIf { it.isFinite() && it > 0.0 }
         if (own != null) {
-            if (own < floor) warnings += DietWarning.BELOW_ENERGY_FLOOR
             val lossCap = kcalPerDay(MaxLossRatePercent)
             val gainCap = kcalPerDay(MaxGainRatePercent)
             if (maintenance - own > lossCap + 1.0 || own - maintenance > gainCap + 1.0) {

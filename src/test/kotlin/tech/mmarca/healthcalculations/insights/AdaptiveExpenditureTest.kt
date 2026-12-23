@@ -57,4 +57,10 @@ class AdaptiveExpenditureTest {
         val result = AdaptiveExpenditure.estimate(intake(21), weighIns(0.5), old)
         assertEquals(ExpenditureEstimate.NotEnoughData(0, 0, 0), result)
     }
+
+    @Test
+    fun `an overflowing sum gives no estimate`() {
+        val result = AdaptiveExpenditure.estimate(intake(21, Double.MAX_VALUE), weighIns(0.0), today)
+        assertTrue(result is ExpenditureEstimate.NotEnoughData)
+    }
 }

@@ -158,4 +158,21 @@ class DietTargetsTest {
         assertEquals(3650.0, result.energyKcal, 0.001)
         assertTrue(DietWarning.RATE_ABOVE_CAP in result.warnings)
     }
+
+    @Test
+    fun `a warning beside a missing height still asks for the height`() {
+        val asked = request(DietGoal.WEIGHT_LOSS)
+            .copy(answers = none.copy(type1Diabetes = true), measuredExpenditureKcal = 2500.0)
+        assertEquals(
+            DietPlan.MissingInputs(setOf(BmrInput.HEIGHT)),
+            DietTargetCalculator.plan(asked, profile.copy(heightCm = null, sex = null), today),
+        )
+    }
+
+    @Test
+    fun `a maintenance under the floor is flagged`() {
+        val result = targets(request(DietGoal.GENERAL_HEALTH).copy(measuredExpenditureKcal = 1000.0))
+        assertEquals(1000.0, result.energyKcal, 0.001)
+        assertTrue(DietWarning.BELOW_ENERGY_FLOOR in result.warnings)
+    }
 }

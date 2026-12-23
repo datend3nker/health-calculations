@@ -73,7 +73,7 @@ object AdaptiveExpenditure {
 
         val slope = slopePerDay(weights, first)
         val expenditure = eaten.sum() / eaten.size - slope * KcalPerKgBodyWeight
-        if (expenditure <= 0.0) return ExpenditureEstimate.NotEnoughData(weights.size, span, eaten.size)
+        if (!expenditure.isFinite() || expenditure <= 0.0) return ExpenditureEstimate.NotEnoughData(weights.size, span, eaten.size)
         return ExpenditureEstimate.Measured(
             expenditureKcal = expenditure,
             weightChangeKgPerWeek = slope * 7.0,
