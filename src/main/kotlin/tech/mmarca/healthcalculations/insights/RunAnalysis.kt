@@ -62,6 +62,13 @@ data class RunAnalysis(
     val averagePowerWatts: Double?,
 )
 
+/**
+ * The estimated mechanical power of running at [speedMetresPerSecond] on [grade] (a fraction), W: the metabolic cost
+ * of Minetti and colleagues (2002) at a fixed muscular efficiency. An estimate, not what a power meter measures.
+ */
+fun runningPowerWatts(weightKg: Double, speedMetresPerSecond: Double, grade: Double): Double =
+    RunAnalyzer.EFFICIENCY * RunAnalyzer.runningCost(grade) * weightKg * speedMetresPerSecond
+
 object RunAnalyzer {
 
     /** Minetti and colleagues (J Appl Physiol 2002): the metabolic cost of running, J/kg/m, on a grade as a fraction. */
@@ -74,7 +81,7 @@ object RunAnalyzer {
      * The share of the metabolic cost that becomes mechanical work: app heuristic, after the gross efficiency of
      * muscle usually put near 25 %. It scales the power, not its trend over runs.
      */
-    private const val EFFICIENCY = 0.25
+    internal const val EFFICIENCY = 0.25
 
     /** App heuristic: fewer whole splits make halves of one or two kilometres, which a single hill decides. */
     private const val MIN_WHOLE_SPLITS_FOR_HALVES = 4
@@ -115,7 +122,7 @@ object RunAnalyzer {
         val speed = pace?.let { 1000.0 / it }
         val cost = grade?.let { runningCost(it) }
         val flatPace = if (pace != null && cost != null) pace * runningCost(0.0) / cost else null
-        val power = if (weightKg != null && speed != null) EFFICIENCY * (cost ?: runningCost(0.0)) * weightKg * speed else null
+        val power = if (weightKg != null && speed != null) runningPowerWatts(weightKg, speed, grade ?: 0.0) else null
         return RunSplitAnalysis(
             index = split.index,
             paceSecondsPerKilometer = pace,
