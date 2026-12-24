@@ -37,6 +37,7 @@ data class ShadowReference(
     /** Whether there is a table to run against: two points or more, distances rising, times never falling. */
     val isUsable: Boolean
         get() = distanceMeters > 0 && pointDistanceMeters.size >= 2 && pointElapsedSeconds.size == pointDistanceMeters.size &&
+            pointDistanceMeters.last() <= distanceMeters &&
             pointDistanceMeters.zipWithNext().all { (a, b) -> a < b } && pointElapsedSeconds.zipWithNext().all { (a, b) -> a <= b }
 
     /** The shadow's time over the whole distance, seconds: the earlier workout's, made faster by the target. */
@@ -213,7 +214,8 @@ class ShadowRouteMatcher(private val reference: ShadowReference) {
     }
 
     private fun match(latitude: Double, longitude: Double, travelled: Double): Double? {
-        val expected = confirmed + travelled
+        // After fixes off the route, the distance run since says nothing about the place along it.
+        val expected = if (onRoute) confirmed + travelled else confirmed
         val length = if (count >= 2) along[count - 1] else 0.0
         if (length <= 0) return null
         val scale = reference.distanceMeters / length
@@ -358,10 +360,11 @@ private fun powerColumn(track: List<ActivePoint>, at: List<Double>, weightKg: Do
         val length = track[end].meters - track[start].meters
         val time = track[end].seconds - track[start].seconds
         if (length > 0 && time > 0) {
-            val high = (start..end).filter { track[it].altitude != null }
-            val climbed = if (high.isEmpty()) 0.0 else track[high.last()].meters - track[high.first()].meters
+            // Only the altitudes [LiveRunningPower] would still hold here, however sparse the fixes.
+            val high = track.filter { it.altitude != null && it.meters <= meters && meters - it.meters <= 2 * GRADE_HALF_WINDOW_METERS }
+            val climbed = if (high.isEmpty()) 0.0 else high.last().meters - high.first().meters
             val grade = if (climbed >= GRADE_HALF_WINDOW_METERS) {
-                (track[high.last()].altitude!! - track[high.first()].altitude!!) / climbed
+                (high.last().altitude!! - high.first().altitude!!) / climbed
             } else {
                 0.0
             }

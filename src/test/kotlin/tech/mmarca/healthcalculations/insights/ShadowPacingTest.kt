@@ -96,6 +96,21 @@ class ShadowPacingTest {
     }
 
     @Test
+    fun `a long detour does not move the match to the way back`() {
+        val matcher = ShadowRouteMatcher(outAndBack)
+        matcher.onFix(50.0027, 8.0, 300.0)
+        matcher.onFix(50.0027, 8.01, 600.0)
+
+        // 900 m beside the route: the distance run alone would now point at the way back.
+        assertEquals(300.0, matcher.onFix(50.0027, 8.0, 1200.0), 10.0)
+    }
+
+    @Test
+    fun `a table beyond the reference distance is not usable`() {
+        assertEquals(false, ShadowReference(1000, 900, listOf(0, 1000, 2000), listOf(0, 900, 1000)).isUsable)
+    }
+
+    @Test
     fun `a fix further along than the wearer can be is no match`() {
         val matcher = ShadowRouteMatcher(outAndBack.copy(routeLatMicro = listOf(50_000_000, 50_018_000), routeLonMicro = listOf(8_000_000, 8_000_000)))
 
