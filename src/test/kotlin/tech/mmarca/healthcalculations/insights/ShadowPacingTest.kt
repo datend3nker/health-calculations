@@ -63,10 +63,16 @@ class ShadowPacingTest {
         val matcher = ShadowRouteMatcher(outAndBack)
 
         var progress = 0.0
-        for (step in 1..10) progress = matcher.onFix(50.0 + step * 0.0009, 8.0, step * 100.0)
+        for (step in 1..10) {
+            progress = matcher.onFix(50.0 + step * 0.0009, 8.0, step * 100.0)
+            assertTrue(matcher.onRoute)
+        }
         assertEquals(1000.0, progress, 15.0)
         // The same places on the way back are further along.
-        for (step in 1..8) progress = matcher.onFix(50.009 - step * 0.0009, 8.0, 1000.0 + step * 100.0)
+        for (step in 1..8) {
+            progress = matcher.onFix(50.009 - step * 0.0009, 8.0, 1000.0 + step * 100.0)
+            assertTrue(matcher.onRoute)
+        }
         assertEquals(1800.0, progress, 25.0)
     }
 
@@ -76,6 +82,49 @@ class ShadowPacingTest {
 
         assertEquals(300.0, matcher.onFix(50.0027, 8.01, 300.0), 0.1)
         assertEquals(false, matcher.onRoute)
+    }
+
+    @Test
+    fun `back from a detour the route is found again`() {
+        val matcher = ShadowRouteMatcher(outAndBack)
+        matcher.onFix(50.0018, 8.0, 200.0)
+        // 600 m beside the route, then back to it just past where it was left.
+        for (step in 3..8) matcher.onFix(50.0018, 8.01, step * 100.0)
+
+        assertEquals(300.0, matcher.onFix(50.0027, 8.0, 900.0), 10.0)
+        assertTrue(matcher.onRoute)
+    }
+
+    @Test
+    fun `a fix further along than the wearer can be is no match`() {
+        val matcher = ShadowRouteMatcher(outAndBack.copy(routeLatMicro = listOf(50_000_000, 50_018_000), routeLonMicro = listOf(8_000_000, 8_000_000)))
+
+        assertEquals(10.0, matcher.onFix(50.0045, 8.0, 10.0), 0.1)
+        assertEquals(false, matcher.onRoute)
+    }
+
+    @Test
+    fun `seconds off a fast stretch never turn the shadow backwards`() {
+        val reference = ShadowReference(2000, 1000, listOf(0, 1000, 2000), listOf(0, 900, 1000), targetImprovementSeconds = 300)
+
+        assertEquals(700, reference.targetSeconds)
+        assertTrue(reference.secondsAt(1000.0) <= reference.secondsAt(1100.0))
+    }
+
+    @Test
+    fun `an altitude outage leaves the ground flat`() {
+        val power = LiveRunningPower(70.0)
+        power.at(0.0, 0.0, 3.0)
+        power.at(100.0, 10.0, 3.0)
+
+        assertEquals(runningPowerWatts(70.0, 3.0, 0.0), power.at(1000.0, null, 3.0), 0.01)
+    }
+
+    @Test
+    fun `fixes far apart still give a power column`() {
+        val route = (0..3).map { ShadowTrackPoint(it * 40_000L, 50.0 + it * 0.0011, 8.0) }
+
+        assertTrue(buildShadowReference(route, runningWeightKg = 70.0)!!.pointPowerWatts.isNotEmpty())
     }
 
     @Test

@@ -42,11 +42,33 @@ data class ShadowReference(
     /** The shadow's time over the whole distance, seconds: the earlier workout's, made faster by the target. */
     val targetSeconds: Int get() = secondsAt(distanceMeters.toDouble()).roundToInt()
 
+    /** The table the shadow runs by, from the start to the whole distance, with the target taken off. */
+    private val shadow: Pair<List<Int>, List<Double>> by lazy {
+        val distances = pointDistanceMeters.toMutableList()
+        val elapsed = pointElapsedSeconds.toMutableList()
+        if (distances.first() > 0) {
+            distances.add(0, 0)
+            elapsed.add(0, 0)
+        }
+        if (distances.last() < distanceMeters) {
+            distances.add(distanceMeters)
+            elapsed.add(elapsed.last())
+        }
+        val times = MutableList(distances.size) { i ->
+            val faster = elapsed[i] * (1 - targetImprovementPercent / 100.0) -
+                targetImprovementSeconds.toDouble() * distances[i] / distanceMeters
+            max(0.0, faster)
+        }
+        // Seconds taken evenly off the distance can turn a fast stretch backwards: the shadow waits there instead,
+        // and still arrives at the target time.
+        for (i in times.lastIndex - 1 downTo 0) times[i] = min(times[i], times[i + 1])
+        distances to times
+    }
+
     /** When the shadow is at [meters], seconds from its start. */
     fun secondsAt(meters: Double): Double {
-        val d = meters.coerceIn(0.0, distanceMeters.toDouble())
-        val reference = interpolate(d, pointDistanceMeters, pointElapsedSeconds)
-        return max(0.0, reference * (1 - targetImprovementPercent / 100.0) - targetImprovementSeconds * d / distanceMeters)
+        val (distances, times) = shadow
+        return interpolate(meters.coerceIn(0.0, distanceMeters.toDouble()), distances, times)
     }
 
     /** How far the shadow is after [seconds]: the inverse of [secondsAt], at most the whole distance. */
@@ -74,13 +96,12 @@ data class ShadowReference(
     fun powerAt(meters: Double): Int? = column(meters, pointPowerWatts)
 
     private fun column(meters: Double, values: List<Int>): Int? =
-        if (values.size == pointDistanceMeters.size) interpolate(meters, pointDistanceMeters, values).roundToInt() else null
+        if (values.size == pointDistanceMeters.size) interpolate(meters, pointDistanceMeters, values.map(Int::toDouble)).roundToInt() else null
 
-    private fun interpolate(at: Double, xs: List<Int>, ys: List<Int>): Double {
+    private fun interpolate(at: Double, xs: List<Int>, ys: List<Double>): Double {
         val next = xs.indexOfFirst { it >= at }
-        if (next == -1) return ys.last().toDouble()
-        // Before the first point the earlier workout ran from 0 at 0 (the elapsed column), else it holds the first value.
-        if (next == 0) return if (ys === pointElapsedSeconds && xs[0] > 0) ys[0] * at / xs[0] else ys[0].toDouble()
+        if (next == -1) return ys.last()
+        if (next == 0) return ys[0]
         val share = (at - xs[next - 1]) / (xs[next] - xs[next - 1])
         return ys[next - 1] + share * (ys[next] - ys[next - 1])
     }
@@ -141,11 +162,10 @@ class LiveRunningPower(private val weightKg: Double) {
     fun at(distanceMeters: Double, altitudeMeters: Double?, speedMetresPerSecond: Double): Double {
         if (altitudeMeters != null) {
             track.addLast(distanceMeters to altitudeMeters)
-            while (distanceMeters - track.first().first > 2 * GRADE_HALF_WINDOW_METERS) track.removeFirst()
         }
-        val from = track.firstOrNull()
-        val length = if (from != null) distanceMeters - from.first else 0.0
-        val grade = if (from != null && length >= GRADE_HALF_WINDOW_METERS) (track.last().second - from.second) / length else 0.0
+        while (track.isNotEmpty() && distanceMeters - track.first().first > 2 * GRADE_HALF_WINDOW_METERS) track.removeFirst()
+        val length = if (track.isEmpty()) 0.0 else track.last().first - track.first().first
+        val grade = if (length >= GRADE_HALF_WINDOW_METERS) (track.last().second - track.first().second) / length else 0.0
         return runningPowerWatts(weightKg, speedMetresPerSecond, grade)
     }
 }
@@ -161,6 +181,8 @@ private const val FINISH_METERS = 10
  * it (scaled to the reference's distance, as a thinned route is shorter than what was measured), so a longer line or a
  * GPS that adds metres does not fake a lead. Off the route, or without one, the wearer's own distance carries on from
  * the last match. The match looks only around where the wearer should be, so a loop or an out-and-back is not jumped.
+ * The route carries no distances of its own: where the earlier workout moved while paused, the polyline spans that
+ * stretch too, and the scaled positions drift by up to that much.
  * App heuristics: the tolerance and the window.
  */
 class ShadowRouteMatcher(private val reference: ShadowReference) {
@@ -170,8 +192,9 @@ class ShadowRouteMatcher(private val reference: ShadowReference) {
     private val along = DoubleArray(count).also { arc ->
         for (i in 1 until count) arc[i] = arc[i - 1] + haversineMeters(latitudes[i - 1], longitudes[i - 1], latitudes[i], longitudes[i])
     }
-    private var progress = 0.0
-    private var ownAtProgress = 0.0
+    /** Where a fix last lay on the route, and the wearer's own distance there: what a detour is searched from. */
+    private var confirmed = 0.0
+    private var ownAtConfirmed = 0.0
 
     /** Whether the last fix lay on the route. */
     var onRoute = false
@@ -179,21 +202,23 @@ class ShadowRouteMatcher(private val reference: ShadowReference) {
 
     /** The metres along the reference at this fix, [ownDistanceMeters] being the wearer's own measured distance. */
     fun onFix(latitude: Double, longitude: Double, ownDistanceMeters: Double): Double {
-        val travelled = (ownDistanceMeters - ownAtProgress).coerceAtLeast(0.0)
-        val expected = progress + travelled
-        val match = match(latitude, longitude, expected, travelled)
+        val travelled = (ownDistanceMeters - ownAtConfirmed).coerceAtLeast(0.0)
+        val match = match(latitude, longitude, travelled)
         onRoute = match != null
-        progress = (match ?: expected).coerceIn(0.0, reference.distanceMeters.toDouble())
-        ownAtProgress = ownDistanceMeters
-        return progress
+        if (match != null) {
+            confirmed = match
+            ownAtConfirmed = ownDistanceMeters
+        }
+        return (match ?: (confirmed + travelled)).coerceIn(0.0, reference.distanceMeters.toDouble())
     }
 
-    private fun match(latitude: Double, longitude: Double, expected: Double, travelled: Double): Double? {
+    private fun match(latitude: Double, longitude: Double, travelled: Double): Double? {
+        val expected = confirmed + travelled
         val length = if (count >= 2) along[count - 1] else 0.0
         if (length <= 0) return null
         val scale = reference.distanceMeters / length
-        val from = progress - BACK_METERS
-        val to = progress + travelled * AHEAD_FACTOR + AHEAD_METERS
+        val from = confirmed - BACK_METERS
+        val to = confirmed + travelled * AHEAD_FACTOR + AHEAD_METERS
         val metresPerDegreeLongitude = METRES_PER_DEGREE * cos(Math.toRadians(latitude))
         var best: Double? = null
         var bestScore = Double.MAX_VALUE
@@ -208,6 +233,8 @@ class ShadowRouteMatcher(private val reference: ShadowReference) {
             val off = sqrt((ax + t * dx) * (ax + t * dx) + (ay + t * dy) * (ay + t * dy))
             if (off > TOLERANCE_METERS) continue
             val position = (along[i - 1] + t * (along[i] - along[i - 1])) * scale
+            // A long segment reaches past the window: only a place inside it counts.
+            if (position < from || position > to) continue
             // Where two parts of the route run side by side, the one the wearer can have reached wins.
             val score = off + abs(position - expected) * DISTANCE_WEIGHT
             if (score < bestScore) {
@@ -322,22 +349,29 @@ private fun nearestBeat(beats: List<Pair<Long, Int>>, at: Long): Int? {
         .minByOrNull { abs(it.first - at) }?.takeIf { abs(it.first - at) <= HEART_RATE_REACH_MILLIS }?.second
 }
 
+/** The estimate [LiveRunningPower] makes, over the same stretch behind each of [at]. */
 private fun powerColumn(track: List<ActivePoint>, at: List<Double>, weightKg: Double): List<Int>? {
-    var index = 0
-    fun pointAt(meters: Double): ActivePoint {
-        index = 0
-        while (index < track.lastIndex && track[index].meters < meters) index++
-        return track[index]
+    var previous: Int? = null
+    val watts = at.map { meters ->
+        val end = track.indexOfLast { it.meters <= meters }.coerceAtLeast(1)
+        val start = track.indexOfFirst { it.meters >= meters - 2 * GRADE_HALF_WINDOW_METERS }.coerceIn(0, end - 1)
+        val length = track[end].meters - track[start].meters
+        val time = track[end].seconds - track[start].seconds
+        if (length > 0 && time > 0) {
+            val high = (start..end).filter { track[it].altitude != null }
+            val climbed = if (high.isEmpty()) 0.0 else track[high.last()].meters - track[high.first()].meters
+            val grade = if (climbed >= GRADE_HALF_WINDOW_METERS) {
+                (track[high.last()].altitude!! - track[high.first()].altitude!!) / climbed
+            } else {
+                0.0
+            }
+            previous = runningPowerWatts(weightKg, length / time, grade).roundToInt().coerceIn(0, MAX_POWER_WATTS)
+        }
+        previous
     }
-    return at.map { meters ->
-        val from = pointAt(meters - GRADE_HALF_WINDOW_METERS)
-        val to = pointAt(meters + GRADE_HALF_WINDOW_METERS)
-        val length = to.meters - from.meters
-        val time = to.seconds - from.seconds
-        if (length <= 0 || time <= 0) return null
-        val climb = if (from.altitude != null && to.altitude != null) to.altitude - from.altitude else 0.0
-        runningPowerWatts(weightKg, length / time, climb / length).roundToInt().coerceIn(0, MAX_POWER_WATTS)
-    }
+    // A stretch without its own figure takes its neighbour's.
+    val first = watts.firstNotNullOfOrNull { it } ?: return null
+    return watts.map { it ?: first }
 }
 
 private const val MIN_REFERENCE_METERS = 100.0
