@@ -5,10 +5,7 @@ import tech.mmarca.healthcalculations.geo.haversineMeters
 import tech.mmarca.healthcalculations.insights.RouteElevation
 
 fun ExerciseData.withRouteBackfilledMetrics(): ExerciseData {
-    val metrics = route.takeIf { it.status == ExerciseRouteStatus.DATA }
-        ?.points
-        .orEmpty()
-        .routeBackfillMetrics()
+    val metrics = activeRouteLegs().routeBackfillMetrics()
 
     return copy(
         totalDistanceMeters = totalDistanceMeters.backfilledBy(
@@ -25,10 +22,9 @@ fun ExerciseData.withRouteBackfilledMetrics(): ExerciseData {
  * next to a GPS route. Without a readable route, the workout is unchanged.
  */
 fun ExerciseData.withRouteDistance(): ExerciseData {
-    val points = route.takeIf { it.status == ExerciseRouteStatus.DATA }?.points.orEmpty()
-    val routeMeters = points.sortedBy { it.time }
-        .zipWithNext { start, end -> start.distanceMetersTo(end) }
-        .sum()
+    val routeMeters = activeRouteLegs().sumOf { leg ->
+        leg.zipWithNext { start, end -> start.distanceMetersTo(end) }.sum()
+    }
     if (!routeMeters.isFinite() || routeMeters < MinBackfillDistanceMeters) return this
     return copy(totalDistanceMeters = routeMeters)
 }
@@ -37,11 +33,16 @@ fun ExerciseData.withSampleBackfilledMetrics(
     heartRateSamples: List<HeartRateSample>,
     speedSamples: List<SpeedSample>,
     cadenceSamples: List<ActivityCadenceSample>,
-): ExerciseData =
-    copy(
+): ExerciseData {
+    val speedLegs = activeLegs(speedSamples.sortedBy { it.time }) { it.time }
+    return copy(
         // A watch that records speed but no DistanceRecord still implies a distance.
         totalDistanceMeters = totalDistanceMeters.backfilledBy(
-            distanceFromSpeedSamples(speedSamples),
+            speedLegs.sumOf { leg ->
+                var distance = 0.0
+                for (i in 1 until leg.size) distance += leg[i - 1].distanceTo(leg[i])
+                distance
+            },
         ),
         averageHeartRateBpm = averageHeartRateBpm.backfilledBy(
             heartRateSamples
@@ -50,7 +51,7 @@ fun ExerciseData.withSampleBackfilledMetrics(
                 ?.roundToLong(),
         ),
         averageSpeedMetersPerSecond = averageSpeedMetersPerSecond.backfilledBy(
-            speedSamples
+            speedLegs.flatten()
                 .mapNotNull { it.metersPerSecond.takeIf { speed -> speed > 0.0 && speed.isFinite() } }
                 .averageDoubleOrNull(),
         ),
@@ -67,6 +68,7 @@ fun ExerciseData.withSampleBackfilledMetrics(
                 .averageDoubleOrNull(),
         ),
     )
+}
 
 private data class RouteBackfillMetrics(
     val distanceMeters: Double = 0.0,
@@ -76,23 +78,26 @@ private data class RouteBackfillMetrics(
     val hasAltitudeData: Boolean get() = altitudePairCount > 0
 }
 
-private fun List<ExerciseRoutePoint>.routeBackfillMetrics(): RouteBackfillMetrics {
-    if (size < 2) return RouteBackfillMetrics()
+private fun ExerciseData.activeRouteLegs(): List<List<ExerciseRoutePoint>> {
+    if (route.status != ExerciseRouteStatus.DATA) return emptyList()
+    return activeLegs(route.points.sortedBy { it.time }) { it.time }
+}
 
+private fun List<List<ExerciseRoutePoint>>.routeBackfillMetrics(): RouteBackfillMetrics {
     var distanceMeters = 0.0
     var altitudePairCount = 0
 
-    val ordered = sortedBy { it.time }
-    ordered.zipWithNext().forEach { (start, end) ->
-        distanceMeters += start.distanceMetersTo(end)
-
-        if (start.altitudeMeters != null && end.altitudeMeters != null) {
-            altitudePairCount += 1
+    for (leg in this) {
+        for (i in 1 until leg.size) {
+            val start = leg[i - 1]
+            val end = leg[i]
+            distanceMeters += start.distanceMetersTo(end)
+            if (start.altitudeMeters != null && end.altitudeMeters != null) altitudePairCount++
         }
     }
 
     // Through the smoothing filter, as a live recording is; raw rises bank GPS noise.
-    val elevationGainMeters = RouteElevation.routeElevationGain(ordered)
+    val elevationGainMeters = RouteElevation.legsElevationGain(this)
 
     return RouteBackfillMetrics(
         distanceMeters = distanceMeters.takeIf { it.isFinite() } ?: 0.0,
@@ -104,19 +109,12 @@ private fun List<ExerciseRoutePoint>.routeBackfillMetrics(): RouteBackfillMetric
 private fun ExerciseRoutePoint.distanceMetersTo(other: ExerciseRoutePoint): Double =
     haversineMeters(latitude, longitude, other.latitude, other.longitude)
 
-/** The distance a run of speed samples implies, by trapezoidal integration. Null when none. */
-internal fun distanceFromSpeedSamples(samples: List<SpeedSample>): Double? {
-    if (samples.size < 2) return null
-    var cumulative = 0.0
-    samples.sortedBy { it.time }.zipWithNext().forEach { (previous, current) ->
-        val seconds = java.time.Duration.between(previous.time, current.time).toNanos() / 1_000_000_000.0
-        val v0 = previous.metersPerSecond.coerceAtLeast(0.0)
-        val v1 = current.metersPerSecond.coerceAtLeast(0.0)
-        if (seconds > 0 && v0.isFinite() && v1.isFinite()) {
-            cumulative += (v0 + v1) / 2.0 * seconds
-        }
-    }
-    return cumulative.takeIf { it.isFinite() && it > 0.0 }
+/** Trapezoidal integration between consecutive samples in the same active leg. */
+internal fun SpeedSample.distanceTo(next: SpeedSample): Double {
+    val seconds = java.time.Duration.between(time, next.time).toNanos() / 1_000_000_000.0
+    val v0 = metersPerSecond.coerceAtLeast(0.0)
+    val v1 = next.metersPerSecond.coerceAtLeast(0.0)
+    return if (seconds > 0 && v0.isFinite() && v1.isFinite()) (v0 + v1) / 2.0 * seconds else 0.0
 }
 
 private fun Double?.backfilledBy(value: Double?): Double? =

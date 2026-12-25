@@ -1,5 +1,6 @@
 package tech.mmarca.healthcalculations.insights
 
+import kotlin.math.abs
 import tech.mmarca.healthcalculations.model.ExerciseRoutePoint
 
 /**
@@ -64,6 +65,46 @@ object RouteElevation {
         return points.mapIndexed { i, point ->
             carried = settled[i] ?: carried
             point.copy(altitudeMeters = carried)
+        }
+    }
+
+    /** Cumulative ascent over a route in [legs], the stretches between its pauses, without what was climbed while paused. */
+    fun legsElevationGain(legs: List<List<ExerciseRoutePoint>>): Double =
+        routeElevationGain(withoutPauseJumps(legs))
+
+    /**
+     * [withSettledAltitudes] for a route in [legs], the stretches between its pauses: their rises sum to
+     * [legsElevationGain]. The altitudes are for differences only. After a pause that changed the height
+     * they are off by that change.
+     */
+    fun settledLegs(legs: List<List<ExerciseRoutePoint>>): List<List<ExerciseRoutePoint>> {
+        val settled = withSettledAltitudes(withoutPauseJumps(legs))
+        var from = 0
+        return legs.map { leg -> settled.subList(from, from + leg.size).also { from += leg.size } }
+    }
+
+    /**
+     * The points of [legs] in one run, with a change of height during a pause taken out of every point after
+     * it. One filter then runs over all of them: started afresh on each leg, it would drop up to a step of
+     * climb at every stop, and a ride with many stops lost up to a third of its climb. Two fixes on either
+     * side of a stop differ by noise alone, so a difference below the step stays in and the filter deals
+     * with it. That limit is an app heuristic.
+     */
+    private fun withoutPauseJumps(legs: List<List<ExerciseRoutePoint>>): List<ExerciseRoutePoint> = buildList {
+        var shift = 0.0
+        var before: Sample? = null
+        for (leg in legs) {
+            val samples = leg.toSamples()
+            val last = before
+            val first = samples.firstOrNull()
+            if (last != null && first != null) {
+                val jump = first.altitude - last.altitude
+                if (abs(jump) >= maxOf(first.stepMeters, last.stepMeters)) shift += jump
+            }
+            before = samples.lastOrNull() ?: last
+            leg.mapTo(this) { point ->
+                if (shift == 0.0) point else point.copy(altitudeMeters = point.altitudeMeters?.minus(shift))
+            }
         }
     }
 

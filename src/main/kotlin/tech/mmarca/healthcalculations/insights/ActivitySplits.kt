@@ -12,6 +12,8 @@ import tech.mmarca.healthcalculations.model.ExerciseRoutePoint
 import tech.mmarca.healthcalculations.model.ExerciseSegment
 import tech.mmarca.healthcalculations.model.HeartRateSample
 import tech.mmarca.healthcalculations.model.SpeedSample
+import tech.mmarca.healthcalculations.model.activeLegs
+import tech.mmarca.healthcalculations.model.distanceTo
 import tech.mmarca.healthcalculations.model.isDistanceBasedExercise
 import tech.mmarca.healthcalculations.model.movingDurationMs
 
@@ -148,9 +150,8 @@ fun buildActivitySplits(
     val sortedRoutePoints = routePoints.sortedBy { it.time }
 
     val laps = usableLaps(workout)
-    // Settled over the whole route first: raw per-node rises banked GPS noise in every split.
-    val routeNodes = routeNodes(RouteElevation.withSettledAltitudes(sortedRoutePoints))
-    val speedNodes = speedNodes(speeds)
+    val routeNodes = routeNodes(workout.activeLegs(sortedRoutePoints) { it.time })
+    val speedNodes = speedNodes(workout.activeLegs(speeds) { it.time })
     val totalDistance = workout.totalDistanceMeters ?: 0.0
     val lapDistance = laps.fold(0.0) { sum, lap -> sum + max(0.0, lap.lengthMeters ?: 0.0) }
 
@@ -183,7 +184,8 @@ fun buildActivitySplits(
     val splits = raw.mapIndexed { i, entry ->
         // Estimated splits are already laid out over moving time; taking a pause
         // out again would double-count it.
-        val windowMs = Duration.between(entry.startTime, entry.endTime).toMillis()
+        // An interpolated boundary belongs to both splits. Round the boundary, not each duration.
+        val windowMs = entry.endTime.toEpochMilli() - entry.startTime.toEpochMilli()
         val pausedMs = if (source == SplitSource.ESTIMATED) {
             0L
         } else {
@@ -255,7 +257,8 @@ private fun activityPaceSecondsPerMeter(workout: ExerciseData, raw: List<RawSpli
     }
     val splitDistance = raw.sumOf { it.distanceMeters }
     val splitSeconds = raw.sumOf {
-        Duration.between(it.startTime, it.endTime).toNanos() / 1_000_000_000.0
+        Duration.between(it.startTime, it.endTime).toNanos() / 1_000_000_000.0 -
+            pausedMillisBetween(workout, it.startTime, it.endTime) / 1000.0
     }
     if (!isPositive(splitDistance) || splitSeconds <= 0) return null
     return splitSeconds / splitDistance
@@ -296,60 +299,30 @@ private data class Node(
     val altitudeMeters: Double? = null,
 )
 
-/** GPS fixes to cumulative haversine distance. Bad segments contribute 0. */
-private fun routeNodes(points: List<ExerciseRoutePoint>): List<Node> {
-    if (points.isEmpty()) return emptyList()
-    val nodes = mutableListOf(
-        Node(
-            time = points.first().time,
-            cumulativeMeters = 0.0,
-            altitudeMeters = points.first().altitudeMeters,
-        ),
-    )
+/** Keep the distance accumulated so far at the first fix of each new leg. */
+private fun routeNodes(legs: List<List<ExerciseRoutePoint>>): List<Node> = buildList {
     var cumulative = 0.0
-    for (i in 1 until points.size) {
-        val previous = points[i - 1]
-        val current = points[i]
-        val segment = haversineMeters(
-            previous.latitude,
-            previous.longitude,
-            current.latitude,
-            current.longitude,
-        )
-        if (segment.isFinite() && segment > 0) cumulative += segment
-        nodes.add(
-            Node(
-                time = current.time,
-                cumulativeMeters = cumulative,
-                altitudeMeters = current.altitudeMeters,
-            ),
-        )
+    for (points in RouteElevation.settledLegs(legs)) {
+        for ((i, point) in points.withIndex()) {
+            if (i > 0) {
+                val previous = points[i - 1]
+                val distance = haversineMeters(previous.latitude, previous.longitude, point.latitude, point.longitude)
+                if (isPositive(distance)) cumulative += distance
+            }
+            add(Node(point.time, cumulative, point.altitudeMeters))
+        }
     }
-    return nodes
 }
 
-/**
- * Speed samples to cumulative distance by trapezoidal integration. No
- * altitude. Same integration as `distanceFromSpeedSamples`, kept per node.
- */
-private fun speedNodes(samples: List<SpeedSample>): List<Node> {
-    if (samples.isEmpty()) return emptyList()
-    val nodes = mutableListOf(
-        Node(time = samples.first().time, cumulativeMeters = 0.0),
-    )
+/** Integrate speeds only between consecutive measurements on the same active leg. */
+private fun speedNodes(legs: List<List<SpeedSample>>): List<Node> = buildList {
     var cumulative = 0.0
-    for (i in 1 until samples.size) {
-        val previous = samples[i - 1]
-        val current = samples[i]
-        val seconds = Duration.between(previous.time, current.time).toNanos() / 1_000_000_000.0
-        val v0 = max(0.0, previous.metersPerSecond)
-        val v1 = max(0.0, current.metersPerSecond)
-        if (seconds > 0 && v0.isFinite() && v1.isFinite()) {
-            cumulative += (v0 + v1) / 2.0 * seconds
+    for (samples in legs) {
+        for ((i, current) in samples.withIndex()) {
+            if (i > 0) cumulative += samples[i - 1].distanceTo(current)
+            add(Node(current.time, cumulative))
         }
-        nodes.add(Node(time = current.time, cumulativeMeters = cumulative))
     }
-    return nodes
 }
 
 /**
