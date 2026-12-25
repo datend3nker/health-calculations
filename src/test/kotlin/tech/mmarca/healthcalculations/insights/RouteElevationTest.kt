@@ -191,4 +191,28 @@ class RouteElevationTest {
         assertEquals(RouteElevation.routeElevationGain(route), steps.filter { it > 0 }.sum(), 1e-6)
         assertEquals(RouteElevation.routeElevationLoss(route), -steps.filter { it < 0 }.sum(), 1e-6)
     }
+
+    @Test
+    fun `climbing a little between many stops adds up, and the settled legs agree`() {
+        // 40 legs of 4 m each: every one of them is below the step a single leg has to climb.
+        val route = fixes(List(4_000) { i -> i * 0.04 }, verticalAccuracy = null, horizontalAccuracy = null)
+        val legs = route.chunked(100)
+
+        assertEquals(160.0, RouteElevation.legsElevationGain(legs), 5.0)
+        assertEquals(RouteElevation.routeElevationGain(route), RouteElevation.legsElevationGain(legs), 1e-6)
+        val settled = RouteElevation.settledLegs(legs)
+        assertEquals(legs.map { it.size }, settled.map { it.size })
+        val rises = settled.flatten().zipWithNext { a, b -> max(b.altitudeMeters!! - a.altitudeMeters!!, 0.0) }
+        assertEquals(RouteElevation.legsElevationGain(legs), rises.sum(), 1e-6)
+    }
+
+    @Test
+    fun `a lift taken during each pause is no climb, whichever leg has no altitude`() {
+        val down = fixes(List(600) { i -> 1_000.0 - i * 0.5 }, verticalAccuracy = 4.0, horizontalAccuracy = 4.0)
+        val dark = fixes(List(60) { null }, verticalAccuracy = null, horizontalAccuracy = null)
+
+        assertEquals(0.0, RouteElevation.legsElevationGain(listOf(down, down, dark, down)), 0.0)
+        // One filter without the pauses counts both lifts.
+        assertTrue(RouteElevation.routeElevationGain(down + down + dark + down) > 500.0)
+    }
 }

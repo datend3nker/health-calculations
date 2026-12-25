@@ -25,7 +25,7 @@ fun activityRecordingIntervalSplits(
     points: List<ExerciseRoutePoint>,
     routeBreakIndexes: List<Int>,
 ): List<ActivityRecordingSplit> =
-    RouteElevation.withSettledAltitudes(points).toContinuousRouteSegments(routeBreakIndexes)
+    points.settledLegs(routeBreakIndexes)
         .mapIndexedNotNull { index, segment ->
             segment.toRouteSegmentSplit(index = index + 1)
         }
@@ -38,7 +38,7 @@ fun activityRecordingLapSplits(
     activeEndTime: Instant? = null,
 ): List<ActivityRecordingSplit> {
     if (recordingStartTime == null || laps.isEmpty()) return emptyList()
-    val settledPoints = RouteElevation.withSettledAltitudes(points)
+    val settledPoints = points.settledLegs(routeBreakIndexes).flatten()
     val closedSplits = laps
         .sortedBy { it.startTime }
         .mapIndexedNotNull { index, lap ->
@@ -71,7 +71,7 @@ fun exerciseLapSplits(
     points: List<ExerciseRoutePoint>,
     routeBreakIndexes: List<Int> = emptyList(),
 ): List<ActivityRecordingSplit> {
-    val settledPoints = RouteElevation.withSettledAltitudes(points)
+    val settledPoints = points.settledLegs(routeBreakIndexes).flatten()
     return laps
         .sortedBy { it.startTime }
         .map { lap ->
@@ -107,7 +107,7 @@ fun activityRecordingTimeSplits(
     val firstTime = points.firstOrNull()?.time ?: return emptyList()
     val buckets = linkedMapOf<Int, MutableSplitStats>()
 
-    RouteElevation.withSettledAltitudes(points).toContinuousRouteSegments(routeBreakIndexes).forEach { segment ->
+    points.settledLegs(routeBreakIndexes).forEach { segment ->
         segment.zipWithNext().forEach { (start, end) ->
             val elapsedMillis = Duration.between(start.time, end.time).toMillis()
             if (elapsedMillis <= 0L) return@forEach
@@ -163,7 +163,7 @@ fun activityRecordingDistanceSplits(
     val buckets = linkedMapOf<Int, MutableSplitStats>()
     var routeDistanceMeters = 0.0
 
-    RouteElevation.withSettledAltitudes(points).toContinuousRouteSegments(routeBreakIndexes).forEach { segment ->
+    points.settledLegs(routeBreakIndexes).forEach { segment ->
         segment.zipWithNext().forEach { (start, end) ->
             val elapsedMillis = Duration.between(start.time, end.time).toMillis()
             if (elapsedMillis <= 0L) return@forEach
@@ -285,6 +285,9 @@ fun List<ExerciseRoutePoint>.toContinuousRouteSegments(routeBreakIndexes: List<I
     return segments
 }
 
+private fun List<ExerciseRoutePoint>.settledLegs(breaks: List<Int>): List<List<ExerciseRoutePoint>> =
+    RouteElevation.settledLegs(toContinuousRouteSegments(breaks))
+
 private fun List<ExerciseRoutePoint>.routeStatsBetween(
     routeBreakIndexes: List<Int>,
     startTime: Instant,
@@ -353,7 +356,7 @@ private fun Double.speedFor(elapsedMillis: Double): Double {
 
 /**
  * The rise between two points. Every split builder hands in points from
- * [RouteElevation.withSettledAltitudes], whose altitudes move only on a banked
+ * [RouteElevation.settledLegs], whose altitudes move only on a banked
  * change: summing raw rises banked GPS noise in every split.
  */
 private fun ExerciseRoutePoint.climbMetersTo(other: ExerciseRoutePoint): Double {

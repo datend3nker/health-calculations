@@ -812,7 +812,7 @@ class ActivitySplitsTest {
     @Test
     fun `a pause inside a split does not count as time spent covering it`() {
         // A 21-minute ride with a 10.5-minute pause reported 4.1 km/h for its first kilometre.
-        // 1000 m in a 900 s window with 600 s paused is five minutes of riding.
+        // Only 980 m were ridden. The other 20 m separate the two sides of the pause.
         val workout = workout(
             totalDistanceMeters = 1000.0,
             endTime = at(900),
@@ -828,10 +828,9 @@ class ActivitySplitsTest {
 
         val split = compute(workout).splits.single()
 
-        assertEquals(1000.0, split.distanceMeters, 1.0)
+        assertEquals(980.0, split.distanceMeters, 1.0)
         assertEquals(300_000L, split.elapsedMs)
-        // 1000 m in 300 s = 12 km/h, not the 4 km/h the wall clock claimed.
-        assertEquals(0.3, split.paceSecondsPerMeter!!, 0.001)
+        assertEquals(300.0 / 980.0, split.paceSecondsPerMeter!!, 0.001)
     }
 
     @Test
