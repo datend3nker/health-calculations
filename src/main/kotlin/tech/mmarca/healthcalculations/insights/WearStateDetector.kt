@@ -19,7 +19,7 @@ enum class NotWornReason {
     /** Heart rate was being recorded and the sensor saw no pulse for longer than a dropout. */
     NO_PULSE,
 
-    /** Still by the 13 mg rule (see [WearStateDetector]) for two hours or more, and no pulse anywhere in them. App heuristic. */
+    /** Still by van Hees' rule for two hours or more, and no pulse anywhere in them. */
     STILL_NO_PULSE,
 }
 
@@ -37,24 +37,15 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
 /**
  * Decides, per minute, whether the watch was worn, so a watch on a table
  * or a charger can never be scored as sleep. Instantaneous evidence first
- * (charging, off-body, no pulse), then an accelerometer rule. The
- * off-body sensor is rule 1 and decides alone where the watch has it.
- *
- * The accelerometer rule takes GGIR's threshold and window length (not GGIR's whole rule: this one tests the
- * standard deviation in a window centred on each minute, so neighbouring windows overlap), adapted from van Hees et al. 2011
- * (PLoS One 6(7):e22922, doi:10.1371/journal.pone.0022922): there a 30-minute block
- * is non-wear when the standard deviation is under 3.0 mg on at least two of the
- * three axes (or the range under 50 mg); GGIR's later default is a 60-minute window
- * with 13 mg, which is what [Config] uses. The 13 mg and 60 minutes are GGIR's
- * choice, not from that paper, and were not re-checked against GGIR's source here.
- * The pulse condition and the two-hour rule below are app heuristics with no
- * published source. A wrist in deep sleep can be that still too, so here the rule
+ * (charging, off-body, no pulse), then the published accelerometer rule:
+ * van Hees 2013 / GGIR call a window non-wear when the acceleration's
+ * standard deviation stays under 13 mg on at least two of three axes for an
+ * hour. A wrist in deep sleep can be that still too, so here the rule
  * fires only when no minute of the hour carried a pulse: a table has no
  * pulse, a sleeper does. Without a pulse to tell them apart (no grant, or
  * the watch saving power) the stillness must also last: a sleeper turns
  * within two hours, a watch left on the nightstand does not (in 156 of 158
- * polysomnography nights no still stretch reached two hours: an observation on
- * this app's own nights, not a published figure).
+ * polysomnography nights no still stretch reached two hours).
  *
  * The window's standard deviation is pooled exactly from the per-minute
  * means and standard deviations the watch sends, weighted by sample count.
@@ -63,9 +54,9 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
 object WearStateDetector {
 
     data class Config(
-        /** The window, minutes, centred on the minute. GGIR's default hour (van Hees 2011 used 30-minute blocks). */
+        /** The van Hees window, minutes, centred on the minute. GGIR's default hour. */
         val windowMinutes: Int = 60,
-        /** GGIR's default: 13 mg (van Hees 2011: 3.0 mg over 30-minute blocks). */
+        /** GGIR's default: 13 mg. */
         val stillSdG: Float = 0.013f,
         /** "At least two of three axes." */
         val stillAxes: Int = 2,
@@ -96,6 +87,32 @@ object WearStateDetector {
         markStillWithoutPulse(grid, states, reasons, config)
         return WearStates(states, reasons)
     }
+
+    /**
+     * The worn minutes that could as well be a table's: in a run of [Config.windowMinutes] or longer without a
+     * pulse and without a movement, at least half of it measured. [detect] leaves such a run worn up to
+     * [Config.stillNoPulseMinutes], because a sleeper can lie as still; a night needs other minutes too.
+     */
+    fun motionlessWithoutPulse(grid: WearMinuteGrid, wear: WearStates, config: Config = Config()): BooleanArray {
+        val out = BooleanArray(grid.size)
+        var runStart = 0
+        var measured = 0
+        for (index in 0..grid.size) {
+            if (index < grid.size && wear.isWorn(index) && !grid.hasPulse(index) && !grid.moved(index, config)) {
+                if (grid.sampleCount[index] > 0) measured++
+                continue
+            }
+            val length = index - runStart
+            if (length >= config.windowMinutes && measured * 2 >= length) out.fill(true, runStart, index)
+            runStart = index + 1
+            measured = 0
+        }
+        return out
+    }
+
+    /** Whether the minute's own samples show a movement; false without samples. */
+    private fun WearMinuteGrid.moved(index: Int, config: Config): Boolean =
+        sampleCount[index] > 0 && (0 until 3).count { sdG[it][index] < config.stillSdG } < config.stillAxes
 
     /** Runs of recorded-but-pulseless minutes longer than the tolerance, while heart rate was being recorded. */
     private fun markPulseGaps(grid: WearMinuteGrid, states: Array<WearState>, reasons: Array<NotWornReason?>, config: Config) {

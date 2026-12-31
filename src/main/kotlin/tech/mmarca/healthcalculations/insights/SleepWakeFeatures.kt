@@ -24,7 +24,7 @@ import kotlin.math.sqrt
  * against the [SptWindowDetector] window when there is one.
  *
  * Changing anything here changes the model's inputs: retrain and regenerate
- * [SleepWakeModelTrees] together (`tools/sleep-model/README.md`).
+ * [SleepWakeModelTrees] together (`sleep-wake` of Hale-MTU/sleep-models).
  */
 object SleepWakeFeatures {
 

@@ -77,6 +77,25 @@ class WearStateDetectorTest {
     }
 
     @Test
+    fun `an hour without a pulse and a movement could be a table, a shorter one or one with a pulse could not`() {
+        fun motionless(rows: List<tech.mmarca.healthcalculations.model.WearSleepMinute>): Int {
+            val grid = WearMinuteGrid.of(rows)!!
+            return WearStateDetector.motionlessWithoutPulse(grid, WearStateDetector.detect(grid)).count { it }
+        }
+        // Still for 59, 60 and 90 minutes, a turn after each.
+        val turns = setOf(59, 120, 211)
+        val rows = minutes(start, 212) { index, time ->
+            if (index in turns) worn(time, 4f, 0f, flags = 0, sdG = 0.3f).copy(heartRate = null, heartRateSamples = 0)
+            else table(time, heartRateRecording = false)
+        }
+
+        assertEquals(60 + 90, motionless(rows))
+        assertEquals(0, motionless(minutes(start, 90) { _, time -> worn(time, 0f, 50f, sdG = 0.002f, zAngleDelta = 0f) }))
+        // Most of its minutes not measured: nothing says it lay still.
+        assertEquals(0, motionless(rows.mapIndexed { index, row -> if (index % 3 == 0) row else row.copy(sampleCount = 0) }))
+    }
+
+    @Test
     fun `a still hour with a pulse is a sleeper, not a table`() {
         val rows = minutes(start, 180) { _, time -> worn(time, 0f, 50f, sdG = 0.002f, zAngleDelta = 0f) }
 

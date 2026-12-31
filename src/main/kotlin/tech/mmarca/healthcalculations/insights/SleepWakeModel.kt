@@ -7,22 +7,22 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
 /**
  * Sleep or wake per minute of a Wear OS night: gradient-boosted trees over
  * [SleepWakeFeatures], trained on polysomnography nights of several devices
- * (DREAMT's Empatica E4, the Apple Watch of Walch 2019, the GENEActiv of the
- * Newcastle 2015 set) and on copies of them with the heart rate, the
+ * ([SleepWakeModelTrees] names the sets) and on copies of them with the heart rate, the
  * accelerometer or both thinned the way a Wear OS watch thins them in power
  * saving or without a grant. It replaced [SleepWakeScorer] in
  * [WearSleepEstimator]: with every sensor it agrees a little better with
  * the sleep lab, and it keeps working when the pulse has gaps or the
  * accelerometer drops minutes (power saving), where the Cole-Kripke scorer
- * loses the night. A night with no pulse at all is still lost, but to
- * [WearStateDetector]: a still wrist without a pulse reads as a table.
+ * loses the night. A night with no pulse at all is kept as long as the sleeper
+ * turns now and then: only two hours still by [WearStateDetector]'s rule read as
+ * a table.
  *
  * The watch's own evidence wins over the trees: a minute that was not worn
  * (absent, charging, off the body, or not worn by [WearStateDetector]) is a
  * gap, one with the screen in use is wake ([forcedAwake]).
  *
  * The trees are generated ([SleepWakeModelTrees]); how they are trained and
- * checked is in `tools/sleep-model/README.md`.
+ * checked is in `sleep-wake` of Hale-MTU/sleep-models.
  */
 object SleepWakeModel {
 
@@ -66,17 +66,21 @@ object SleepWakeModel {
         return labels(grid, wear, smoothedWake(grid, window))
     }
 
-    /** The smoothed wake probability of every grid minute, 0 to 1; what [labels] thresholds. */
+    /** The smoothed probability of wake per grid minute. */
     fun smoothedWake(grid: WearMinuteGrid, window: SptWindowDetector.SptWindow?): FloatArray =
         smooth(wakeProbabilities(SleepWakeFeatures.of(grid, window)))
+
+    /** [smoothedWake] by the trees the naps are fitted to ([NapWakeModelTrees]). */
+    internal fun napWake(grid: WearMinuteGrid): FloatArray = smooth(
+        SleepWakeFeatures.of(grid, null).let { rows -> FloatArray(rows.size) { sigmoid(NapForest.raw(rows[it])) } },
+    )
 
     /** [labels] from a [wake] series [smoothedWake] gave, for a caller that wants the probabilities too. */
     fun labels(grid: WearMinuteGrid, wear: WearStates, wake: FloatArray): CharArray {
         return CharArray(grid.size) { index ->
             when {
-                !wear.isWorn(index) || !grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody ->
-                    SleepLabels.Gap
-                grid.kinds[index] == SleepMinuteKind.AWAKE || wake[index] >= WakeProbability -> SleepLabels.Wake
+                !wear.isWorn(index) -> SleepLabels.Gap
+                forcedAwake(grid, index) || wake[index] >= WakeProbability -> SleepLabels.Wake
                 else -> SleepLabels.Sleep
             }
         }
@@ -123,8 +127,12 @@ object SleepWakeModel {
     }
 
     /** The trees, parsed once from [SleepWakeModelTrees]. */
-    internal object Forest {
-        private val trees: List<Tree> = parse(SleepWakeModelTrees.Trees.joinToString(""))
+    internal object Forest : Trees(SleepWakeModelTrees.Trees.joinToString(""))
+
+    internal object NapForest : Trees(NapWakeModelTrees.Trees.joinToString(""))
+
+    internal open class Trees(text: String) {
+        private val trees: List<Tree> = parse(text)
 
         fun raw(row: FloatArray): Double {
             require(row.size == SleepWakeFeatures.names.size) { "a row has ${row.size} features, the model ${SleepWakeFeatures.names.size}" }

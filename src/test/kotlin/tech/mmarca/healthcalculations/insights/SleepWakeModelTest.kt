@@ -12,7 +12,7 @@ class SleepWakeModelTest {
 
     /**
      * The trees give the probabilities LightGBM gave for the same feature rows: the fixture is
-     * written beside the trees by the training script (`tools/sleep-model`), each line the
+     * written beside the trees by the training script (`sleep-wake` of Hale-MTU/sleep-models), each line the
      * features and LightGBM's probability last.
      */
     @Test
