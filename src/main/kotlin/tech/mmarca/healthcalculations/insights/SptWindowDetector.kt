@@ -7,12 +7,12 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
  * Finds the night's sleep period time window on the grid before any minute
  * is scored, as the actigraphy literature does, from two signals:
  *
- * - the arm angle (HDCZA, van Hees et al. 2018, Sci Rep 8:12975, doi:10.1038/s41598-018-31266-z): the 5-minute rolling median of
+ * - the arm angle (HDCZA, van Hees 2018): the 5-minute rolling median of
  *   the z-angle's successive change falls below a threshold set from the
  *   recording's own quiet level (15 × its 10th percentile, bounded); blocks
  *   of at least 30 minutes, gaps under 60 minutes merged, the longest block
  *   is the window. C-statistic 0.83–0.86 against polysomnography.
- * - the heart rate (Perez-Pozuelo, Posa and colleagues 2022, Sci Rep, doi:10.1038/s41598-022-11792-7): minutes whose
+ * - the heart rate (Posa and colleagues 2022, PMC9106748): minutes whose
  *   heart rate sits below a quantile of the recording's distribution,
  *   smoothed with a 5-minute median, sequences under 20 minutes dropped and
  *   gaps under 90 minutes merged, the longest sequence is the window.
@@ -27,8 +27,8 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
 object SptWindowDetector {
 
     /**
-     * What found the window. [SLEEP_WAKE] is no detector's: neither found one, and
-     * [WearSleepEstimator] took the span of [SleepWakeModel]'s sleep instead.
+     * What found the window. [SLEEP_WAKE] is no detector's: neither found one, there was no
+     * pulse to find one by, and [WearSleepEstimator] took the block of [SleepWakeModel]'s sleep instead.
      */
     enum class Source { ANGLE, HEART_RATE, BOTH, SLEEP_WAKE }
 

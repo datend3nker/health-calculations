@@ -249,7 +249,7 @@ object WearNaps {
         }
         val (baselineOrNull, baselineMinutes) = wakingLevel(grid, wear, inNight, config)
         val baseline = baselineOrNull ?: return Report(null, baselineMinutes, emptyList())
-        val wake = SleepWakeModel.smoothedWake(grid, null)
+        val wake = SleepWakeModel.napWake(grid)
         val labels = SleepWakeModel.labels(grid, wear, wake)
         val rate = FloatArray(grid.size) { if (wear.isWorn(it)) grid.heartRate[it] else Float.NaN }
         val smooth = SptWindowDetector.rollingMedian(rate, config.heartRateMedianHalf)

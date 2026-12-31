@@ -23,6 +23,9 @@ class SleepStageEstimatorTest {
     private val zone: ZoneOffset = ZoneOffset.ofHours(2)
     private val bedtime: Instant = LocalDate.of(2024, 3, 4).atTime(22, 30).toInstant(zone)
 
+    /** The rules' own stages, which a night with too little pulse for [NightStageModel] still gets. */
+    private val rules = SleepEstimatorConfig(stageModel = false)
+
     // Generators. Each yields minutes in order; `sequence` stitches them from a start.
 
     private fun still(count: Int, heartRate: (Int) -> Float = { 52f }): List<(Instant) -> SleepMinute> =
@@ -67,7 +70,7 @@ class SleepStageEstimatorTest {
 
     @Test
     fun `a pure night is one session with plausible stages`() {
-        val session = SleepStageEstimator.estimate(sequence(bedtime, night()))
+        val session = SleepStageEstimator.estimate(sequence(bedtime, night()), rules)
 
         assertNotNull(session)
         session!!
@@ -94,7 +97,7 @@ class SleepStageEstimatorTest {
     fun `an awakening stays awake and re-enters through light sleep`() {
         val minutes = sequence(bedtime, restless(30), still(200, ::nightHeartRate), awakeCodes(20), still(250, ::nightHeartRate), restless(30))
 
-        val session = SleepStageEstimator.estimate(minutes)!!
+        val session = SleepStageEstimator.estimate(minutes, rules)!!
 
         assertTrue("awake ${session.awakeMinutes}", session.awakeMinutes in 20..40)
         val awake = session.stages.first { it.stage == EstimatedStage.AWAKE }
@@ -124,7 +127,7 @@ class SleepStageEstimatorTest {
     fun `a long not-worn gap splits the night and the longer half wins`() {
         val minutes = sequence(bedtime, restless(30), still(240, ::nightHeartRate), gap(60), still(300, ::nightHeartRate), restless(30))
 
-        val session = SleepStageEstimator.estimate(minutes)!!
+        val session = SleepStageEstimator.estimate(minutes, rules)!!
 
         assertWithin(bedtime.plusSeconds((30 + 240 + 60) * 60L), session.onset, 20)
         assertTrue("sleep ${session.sleepMinutes}", session.sleepMinutes in 280..300)
@@ -181,8 +184,8 @@ class SleepStageEstimatorTest {
         val nightDate = SleepStageEstimator.nightDateOf(bedtime, zone)!!
         val slice = stream.filter { SleepStageEstimator.nightDateOf(it.time, zone) == nightDate }
 
-        val fromSlice = SleepStageEstimator.estimate(slice)!!
-        val fromStream = SleepStageEstimator.estimate(stream)!!
+        val fromSlice = SleepStageEstimator.estimate(slice, rules)!!
+        val fromStream = SleepStageEstimator.estimate(stream, rules)!!
         assertWithin(bedtime, fromSlice.onset, 20)
         // The whole stream holds two equal nights; the slice isolates the second one.
         assertEquals(fromSlice.sleepMinutes, fromStream.sleepMinutes)
@@ -191,7 +194,7 @@ class SleepStageEstimatorTest {
 
     @Test
     fun `a flat heart rate still lands in range through the sanity loop`() {
-        val session = SleepStageEstimator.estimate(sequence(bedtime, restless(30), still(450) { 55f }, restless(30)))!!
+        val session = SleepStageEstimator.estimate(sequence(bedtime, restless(30), still(450) { 55f }, restless(30)), rules)!!
 
         assertNotEquals(0.6f, session.deepThreshold)
         assertNotEquals(0.6f, session.remThreshold)
@@ -243,7 +246,7 @@ class SleepStageEstimatorTest {
         val byNight = minutes.groupBy { SleepStageEstimator.nightDateOf(it.time, offset) }.filterKeys { it != null }
 
         val sessions = byNight.mapNotNull { (night, slice) ->
-            SleepStageEstimator.estimate(slice)?.let { night!! to it }
+            SleepStageEstimator.estimate(slice, rules)?.let { night!! to it }
         }.sortedBy { it.first }
 
         assertEquals(sessions.joinToString { "${it.first}: ${it.second.onset}→${it.second.end}" }, 3, sessions.size)
@@ -258,6 +261,54 @@ class SleepStageEstimatorTest {
             assertTrue("$night rem ${session.share(EstimatedStage.REM)}", session.share(EstimatedStage.REM) in 0.15f..0.30f)
             assertFalse(session.inProgress)
         }
+    }
+
+    @Test
+    fun `the model stages the fixture's nights as nights, in the rules' window`() {
+        val (minutes, offset) = fixtureMinutes()
+        val byNight = minutes.groupBy { SleepStageEstimator.nightDateOf(it.time, offset) }.filterKeys { it != null }
+
+        var nights = 0
+        for (slice in byNight.values) {
+            val ruled = SleepStageEstimator.estimate(slice, rules) ?: continue
+            val session = SleepStageEstimator.estimate(slice)!!
+            nights++
+            assertEquals(ruled.onset to ruled.end, session.onset to session.end)
+            assertNotEquals(ruled.stages, session.stages)
+            assertTrue("deep ${session.share(EstimatedStage.DEEP)}", session.share(EstimatedStage.DEEP) in 0.08f..0.35f)
+            assertTrue("rem ${session.share(EstimatedStage.REM)}", session.share(EstimatedStage.REM) in 0.10f..0.35f)
+            assertTrue("awake ${session.awakeMinutes}", session.awakeMinutes in 0..90)
+        }
+        assertEquals(3, nights)
+    }
+
+    @Test
+    fun `the model does not care for the unit of the movement count`() {
+        val (minutes, _) = fixtureMinutes()
+        val night = minutes.filter { SleepStageEstimator.nightDateOf(it.time, ZoneOffset.ofHours(2)) == LocalDate.of(2020, 1, 11) }
+        val grid = MinuteGrid.of(night)!!
+        val tenfold = MinuteGrid.of(night.map { it.copy(movement = it.movement * 10f) })!!
+
+        assertEquals(NightStageModel.stages(grid, 500, 900)!!.toList(), NightStageModel.stages(tenfold, 500, 900)!!.toList())
+    }
+
+    @Test
+    fun `minutes the watch called awake or could not measure stay so with the model`() {
+        val minutes = sequence(bedtime, restless(30), still(200, ::nightHeartRate), awakeCodes(20), gap(10), still(250, ::nightHeartRate), restless(30))
+
+        val session = SleepStageEstimator.estimate(minutes)!!
+
+        val called = bedtime.plusSeconds(230 * 60)
+        assertTrue(session.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= called && it.end >= called.plusSeconds(20 * 60) })
+        assertEquals(10, session.unknownMinutes)
+        session.stages.zipWithNext().forEach { (a, b) -> assertEquals(a.end, b.start) }
+    }
+
+    @Test
+    fun `a night without a pulse keeps the rules' stages`() {
+        val minutes = sequence(bedtime, night()).map { it.copy(heartRate = null) }
+
+        assertEquals(SleepStageEstimator.estimate(minutes, rules), SleepStageEstimator.estimate(minutes))
     }
 
     @Test
