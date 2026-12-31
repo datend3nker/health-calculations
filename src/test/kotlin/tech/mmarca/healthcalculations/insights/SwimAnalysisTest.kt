@@ -63,6 +63,15 @@ class SwimAnalysisTest {
     }
 
     @Test
+    fun `quieter strokes are lengths where the wrist is held as in a breaststroke, and not otherwise`() {
+        val breaststroke = analyse(swim(3, Triple(-0.3, -0.3, 0.9), amplitude = 0.36))
+        assertThat(breaststroke.lengths).hasSize(3)
+        assertThat(breaststroke.mainStyle).isEqualTo(SwimStyle.BREASTSTROKE)
+
+        assertThat(analyse(swim(3, Triple(-0.9, 0.1, 0.4), amplitude = 0.36)).lengths).isEmpty()
+    }
+
+    @Test
     fun `a short burst is no length, and no swim gives no distance`() {
         val summary = analyse(swim(1, Triple(-0.9, 0.1, 0.4), lengthSeconds = 8))
         assertThat(summary.lengths).isEmpty()

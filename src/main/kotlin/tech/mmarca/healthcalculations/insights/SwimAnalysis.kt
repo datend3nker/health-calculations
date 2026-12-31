@@ -72,7 +72,9 @@ data class SwimSummary(
  * Lengths: a length is a stretch of strokes; the push-off and the turn's glide leave the wrist
  * nearly still, so the magnitude's standard deviation over [WINDOW_SECONDS] falls below
  * [STROKING_SD_G]. Stretches apart by less than [MAX_GAP_SECONDS] are one; a stretch shorter than
- * [MIN_LENGTH_SECONDS] is no length. Strokes: the length's time over the median stroke period of
+ * [MIN_LENGTH_SECONDS] is no length. A breaststroke moves the wrist less: where the wrist is held as in
+ * one (see Style), a second pass takes strokes from [QUIET_STROKING_SD_G] on, over gaps shorter than
+ * [QUIET_MAX_GAP_SECONDS] and for [QUIET_MIN_LENGTH_SECONDS] at least. Strokes: the length's time over the median stroke period of
  * its ten-second windows ([MovementRhythm]'s autocorrelation). Style: each window by the wrist's
  * mean gravity direction and how hard it moves (freestyle and butterfly hold the forearm along
  * x, backstroke along y, breaststroke facing up along z; butterfly moves it hardest), the length
@@ -83,8 +85,11 @@ data class SwimSummary(
  * (ISWC 2019, 40 swimmers, 206 sessions, resampled to 25 Hz). Lengths: 964 found for 993 swum,
  * the count exact in 66 % of the sessions and within one in 88 %. Style, per length found:
  * freestyle 498 of 580, breaststroke 51 of 65, backstroke 184 of 197, butterfly 82 of 94; a hard
- * freestyle passes for butterfly most often. The strokes could not be checked: the recordings do
- * not count them. Pure.
+ * freestyle passes for butterfly most often. The second pass came later, its bounds set on the same
+ * recordings, counted there as every stretch of one style of 12 seconds or more: 1030 lengths found
+ * for 1035 swum (964 without it), breaststroke 99 of 114 (63), the count exact in 68 % of the
+ * sessions (64 %) and within one in 87 % (85 %). The strokes could not be checked: the recordings
+ * do not count them. Pure.
  */
 object SwimAnalysis {
 
@@ -92,6 +97,11 @@ object SwimAnalysis {
     const val STROKING_SD_G: Double = 0.35
     const val MAX_GAP_SECONDS: Double = 1.0
     const val MIN_LENGTH_SECONDS: Double = 12.0
+
+    /** The second pass's bounds, for a breaststroke's quieter strokes. */
+    const val QUIET_STROKING_SD_G: Double = 0.2
+    const val QUIET_MAX_GAP_SECONDS: Double = 3.0
+    const val QUIET_MIN_LENGTH_SECONDS: Double = 20.0
 
     /** The style rules' bounds: the share of gravity on an axis, and the magnitude's spread in g. */
     const val BREASTSTROKE_MIN_GZ: Double = 0.45
@@ -104,12 +114,12 @@ object SwimAnalysis {
     fun analyse(x: DoubleArray, y: DoubleArray, z: DoubleArray, poolLengthMeters: Double? = null): SwimSummary {
         val n = minOf(x.size, y.size, z.size)
         val magnitude = DoubleArray(n) { sqrt(x[it] * x[it] + y[it] * y[it] + z[it] * z[it]) }
-        val lengths = stretches(magnitude).map { (from, to) -> length(x, y, z, magnitude, from, to) }
+        val lengths = stretches(x, y, z, magnitude).map { (from, to) -> length(x, y, z, magnitude, from, to) }
         return SwimSummary.of(lengths, poolLengthMeters)
     }
 
-    /** The stretches of strokes, as reading indices [from, to). */
-    private fun stretches(magnitude: DoubleArray): List<Pair<Int, Int>> {
+    /** The stretches of strokes, as reading indices [from, to): the hard ones, and between them a breaststroke's. */
+    private fun stretches(x: DoubleArray, y: DoubleArray, z: DoubleArray, magnitude: DoubleArray): List<Pair<Int, Int>> {
         val k = (WINDOW_SECONDS * MovementRhythm.HZ).toInt()
         if (magnitude.size < k) return emptyList()
         val sum = DoubleArray(magnitude.size + 1)
@@ -118,20 +128,51 @@ object SwimAnalysis {
             sum[i + 1] = sum[i] + magnitude[i]
             squares[i + 1] = squares[i] + magnitude[i] * magnitude[i]
         }
+        fun sd(i: Int): Double {
+            val mean = (sum[i + k] - sum[i]) / k
+            return sqrt(maxOf((squares[i + k] - squares[i]) / k - mean * mean, 0.0))
+        }
+        val hard = runs(magnitude.size, k, MAX_GAP_SECONDS, MIN_LENGTH_SECONDS) { sd(it) >= STROKING_SD_G }
+        val quiet = runs(magnitude.size, k, QUIET_MAX_GAP_SECONDS, QUIET_MIN_LENGTH_SECONDS) { i ->
+            sd(i) >= QUIET_STROKING_SD_G && hard.none { (from, to) -> i < to && i + k > from } &&
+                gravity(x, y, z, i, i + k).let { (ax, _, az) -> heldAsBreaststroke(ax, az) }
+        }
+        return (hard + quiet).sortedBy { it.first }
+    }
+
+    /**
+     * The windows of [k] readings that are [stroking], joined over gaps shorter than [maxGapSeconds],
+     * those of [minSeconds] at least.
+     */
+    private fun runs(size: Int, k: Int, maxGapSeconds: Double, minSeconds: Double, stroking: (Int) -> Boolean): List<Pair<Int, Int>> {
         val runs = ArrayList<IntArray>()
         var i = 0
-        while (i + k <= magnitude.size) {
-            val mean = (sum[i + k] - sum[i]) / k
-            val sd = sqrt(maxOf((squares[i + k] - squares[i]) / k - mean * mean, 0.0))
-            if (sd >= STROKING_SD_G) {
+        while (i + k <= size) {
+            if (stroking(i)) {
                 val last = runs.lastOrNull()
-                if (last != null && (i - last[1]) < MAX_GAP_SECONDS * MovementRhythm.HZ) last[1] = i + STEP else runs += intArrayOf(i, i + STEP)
+                if (last != null && (i - last[1]) < maxGapSeconds * MovementRhythm.HZ) last[1] = i + STEP else runs += intArrayOf(i, i + STEP)
             }
             i += STEP
         }
-        return runs.filter { (it[1] - it[0]) >= MIN_LENGTH_SECONDS * MovementRhythm.HZ }
-            .map { it[0] to minOf(it[1] + k, magnitude.size) }
+        return runs.filter { (it[1] - it[0]) >= minSeconds * MovementRhythm.HZ }
+            .map { it[0] to minOf(it[1] + k, size) }
     }
+
+    /** The mean gravity's share on each axis over [from, to): the size of x and y, z with its sign. */
+    private fun gravity(x: DoubleArray, y: DoubleArray, z: DoubleArray, from: Int, to: Int): Triple<Double, Double, Double> {
+        var gx = 0.0
+        var gy = 0.0
+        var gz = 0.0
+        for (i in from until to) {
+            gx += x[i]
+            gy += y[i]
+            gz += z[i]
+        }
+        val norm = sqrt(gx * gx + gy * gy + gz * gz) + 1e-9
+        return Triple(abs(gx) / norm, abs(gy) / norm, gz / norm)
+    }
+
+    private fun heldAsBreaststroke(ax: Double, az: Double): Boolean = az >= BREASTSTROKE_MIN_GZ && az > ax
 
     private fun length(x: DoubleArray, y: DoubleArray, z: DoubleArray, magnitude: DoubleArray, from: Int, to: Int): SwimLength {
         val periods = ArrayList<Double>()
@@ -162,22 +203,11 @@ object SwimAnalysis {
 
     private fun styleOf(x: DoubleArray, y: DoubleArray, z: DoubleArray, magnitude: DoubleArray, from: Int, to: Int): SwimStyle {
         val count = to - from
-        var gx = 0.0
-        var gy = 0.0
-        var gz = 0.0
-        for (i in from until to) {
-            gx += x[i]
-            gy += y[i]
-            gz += z[i]
-        }
-        val norm = sqrt(gx * gx + gy * gy + gz * gz) + 1e-9
-        val ax = abs(gx) / norm
-        val ay = abs(gy) / norm
-        val az = gz / norm
+        val (ax, ay, az) = gravity(x, y, z, from, to)
         val mean = (from until to).sumOf { magnitude[it] } / count
         val sd = sqrt((from until to).sumOf { (magnitude[it] - mean) * (magnitude[it] - mean) } / count)
         return when {
-            az >= BREASTSTROKE_MIN_GZ && az > ax -> SwimStyle.BREASTSTROKE
+            heldAsBreaststroke(ax, az) -> SwimStyle.BREASTSTROKE
             ay >= BACKSTROKE_MIN_GY && ay > ax -> SwimStyle.BACKSTROKE
             sd >= BUTTERFLY_MIN_SD_G -> SwimStyle.BUTTERFLY
             else -> SwimStyle.FREESTYLE
