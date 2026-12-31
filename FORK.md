@@ -31,4 +31,4 @@ What is under test: [`is:pr label:needs-testing`](https://github.com/datend3nker
 
 Upstream's `wiki` workflow does not run on the fork; `verify` also runs on pushes to `review`.
 
-The sleep stage model lives only here (`tools/sleep-stage-model/README.md`): it stays `fork-only`.
+One rule of the night's estimate is the fork's own: minutes with the screen on stay awake in the stages.
