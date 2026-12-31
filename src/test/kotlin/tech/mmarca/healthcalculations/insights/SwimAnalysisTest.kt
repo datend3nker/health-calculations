@@ -72,6 +72,26 @@ class SwimAnalysisTest {
     }
 
     @Test
+    fun `a length swum harder and then quieter, with no glide between, is one`() {
+        val held = Triple(-0.3, -0.3, 0.9)
+        val hard = swim(1, held, amplitude = 0.6, lengthSeconds = 20)
+        val quiet = swim(1, held, amplitude = 0.36, lengthSeconds = 24)
+        val still = swim(1, held, amplitude = 0.0, lengthSeconds = 5)
+        fun joined(vararg parts: Triple<DoubleArray, DoubleArray, DoubleArray>) = analyse(
+            Triple(
+                parts.fold(DoubleArray(0)) { all, part -> all + part.first },
+                parts.fold(DoubleArray(0)) { all, part -> all + part.second },
+                parts.fold(DoubleArray(0)) { all, part -> all + part.third },
+            ),
+        ).lengths
+
+        assertThat(joined(hard, quiet)).hasSize(1)
+        assertThat(joined(quiet, hard)).hasSize(1)
+        assertThat(joined(hard, still, quiet)).hasSize(2)
+        assertThat(joined(quiet, still, hard)).hasSize(2)
+    }
+
+    @Test
     fun `a short burst is no length, and no swim gives no distance`() {
         val summary = analyse(swim(1, Triple(-0.9, 0.1, 0.4), lengthSeconds = 8))
         assertThat(summary.lengths).isEmpty()

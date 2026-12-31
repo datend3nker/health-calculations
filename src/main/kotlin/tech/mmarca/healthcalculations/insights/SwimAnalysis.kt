@@ -74,7 +74,9 @@ data class SwimSummary(
  * [STROKING_SD_G]. Stretches apart by less than [MAX_GAP_SECONDS] are one; a stretch shorter than
  * [MIN_LENGTH_SECONDS] is no length. A breaststroke moves the wrist less: where the wrist is held as in
  * one (see Style), a second pass takes strokes from [QUIET_STROKING_SD_G] on, over gaps shorter than
- * [QUIET_MAX_GAP_SECONDS] and for [QUIET_MIN_LENGTH_SECONDS] at least. Strokes: the length's time over the median stroke period of
+ * [QUIET_MAX_GAP_SECONDS] and for [QUIET_MIN_LENGTH_SECONDS] at least, measured as the first pass
+ * measures its minimum, from the first to past the last window's start. A quiet and a hard stretch
+ * with no still wrist between them are one length. Strokes: the length's time over the median stroke period of
  * its ten-second windows ([MovementRhythm]'s autocorrelation). Style: each window by the wrist's
  * mean gravity direction and how hard it moves (freestyle and butterfly hold the forearm along
  * x, backstroke along y, breaststroke facing up along z; butterfly moves it hardest), the length
@@ -86,8 +88,8 @@ data class SwimSummary(
  * the count exact in 66 % of the sessions and within one in 88 %. Style, per length found:
  * freestyle 498 of 580, breaststroke 51 of 65, backstroke 184 of 197, butterfly 82 of 94; a hard
  * freestyle passes for butterfly most often. The second pass came later, its bounds set on the same
- * recordings, counted there as every stretch of one style of 12 seconds or more: 1030 lengths found
- * for 1035 swum (964 without it), breaststroke 99 of 114 (63), the count exact in 68 % of the
+ * recordings, counted there as every stretch of one style of 12 seconds or more: 1010 lengths found
+ * for 1035 swum (964 without it), breaststroke 100 of 114 (63), the count exact in 70 % of the
  * sessions (64 %) and within one in 87 % (85 %). The strokes could not be checked: the recordings
  * do not count them. Pure.
  */
@@ -137,7 +139,30 @@ object SwimAnalysis {
             sd(i) >= QUIET_STROKING_SD_G && hard.none { (from, to) -> i < to && i + k > from } &&
                 gravity(x, y, z, i, i + k).let { (ax, _, az) -> heldAsBreaststroke(ax, az) }
         }
-        return (hard + quiet).sortedBy { it.first }
+        // Whether the wrist rests between the windows at [from] and [to]; a single window can be flat within a stroke.
+        fun still(from: Int, to: Int): Boolean {
+            var rest = 0
+            return (from..to step STEP).any { i ->
+                rest = if (sd(i) < QUIET_STROKING_SD_G) rest + STEP else 0
+                rest >= MAX_GAP_SECONDS * MovementRhythm.HZ
+            }
+        }
+        // Strokes that only turn harder or quieter are one length: without a still wrist between them they are joined.
+        val joined = ArrayList<Pair<Pair<Int, Int>, Boolean>>()
+        for (next in (hard.map { it to false } + quiet.map { it to true }).sortedBy { it.first.first }) {
+            val (stretch, isQuiet) = next
+            val (last, lastQuiet) = joined.lastOrNull() ?: run { joined += next; null } ?: continue
+            val oneLength = (isQuiet || lastQuiet) && stretch.first - last.second < QUIET_MAX_GAP_SECONDS * MovementRhythm.HZ &&
+                !still(maxOf(last.second - k, 0), minOf(stretch.first, magnitude.size - k))
+            if (oneLength) {
+                joined[joined.lastIndex] = (last.first to stretch.second) to isQuiet
+            } else {
+                // A quiet stretch's last window may reach a step into the hard one behind it.
+                joined[joined.lastIndex] = (last.first to minOf(last.second, stretch.first)) to lastQuiet
+                joined += next
+            }
+        }
+        return joined.map { it.first }
     }
 
     /**
