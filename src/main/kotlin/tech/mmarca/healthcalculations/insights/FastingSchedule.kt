@@ -29,10 +29,10 @@ fun FastingPlan.stateAt(now: Instant, zone: ZoneId): FastingState = when (this) 
 
 private fun FastingPlan.DailyWindow.windowStateAt(now: Instant, zone: ZoneId): FastingState {
     val today = LocalDate.ofInstant(now, zone)
-    val endsNextDay = eatingEnd <= eatingStart
     val changes = (-2L..2L).flatMap { offset ->
         val date = today.plusDays(offset)
-        val endDate = if (endsNextDay) date.plusDays(1) else date
+        val (eatingStart, eatingEnd) = timesOn(date.dayOfWeek)
+        val endDate = if (eatingEnd <= eatingStart) date.plusDays(1) else date
         listOf(
             date.atTime(eatingStart).atZone(zone).toInstant() to FastingPhase.EATING,
             endDate.atTime(eatingEnd).atZone(zone).toInstant() to FastingPhase.FASTING,

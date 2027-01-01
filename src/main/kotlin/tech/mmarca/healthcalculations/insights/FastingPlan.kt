@@ -2,6 +2,7 @@ package tech.mmarca.healthcalculations.insights
 
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Collections
 
@@ -17,17 +18,33 @@ import java.util.Collections
  * not offered.
  */
 sealed interface FastingPlan {
+    /** The two clock times of one day's eating window; the end may be on the next day. */
+    data class EatingTimes(val start: LocalTime, val end: LocalTime)
+
     /**
-     * Eating from [eatingStart] until [eatingEnd] on the local clock, every day; the end may be
-     * on the next day. The fast between them lasts [MinFastingHours] to [MaxFastingHours] hours,
-     * both app heuristics: less is not a fast, and longer windows are left out on purpose.
+     * Eating from [eatingStart] until [eatingEnd] on the local clock; the end may be on the next
+     * day. A weekday in [days] has its own times instead. The fast a window leaves lasts
+     * [MinFastingHours] to [MaxFastingHours] hours, both app heuristics: less is not a fast, and
+     * longer windows are left out on purpose. Between two different days' windows see [isValidWeek].
      */
-    data class DailyWindow(val eatingStart: LocalTime, val eatingEnd: LocalTime) : FastingPlan {
+    data class DailyWindow(
+        val eatingStart: LocalTime,
+        val eatingEnd: LocalTime,
+        val days: Map<DayOfWeek, EatingTimes> = emptyMap(),
+    ) : FastingPlan {
         init {
             require(isValid(eatingStart, eatingEnd)) { "fasting window out of range" }
+            require(isValidWeek(eatingStart, eatingEnd, days)) { "fasting week out of range" }
         }
 
-        /** Hours and minutes of eating on a day without a clock change. */
+        /** The window that opens on [day]. */
+        fun timesOn(day: DayOfWeek): EatingTimes = days[day] ?: EatingTimes(eatingStart, eatingEnd)
+
+        /** The fast that [day]'s window leaves in a 24-hour day. */
+        fun fastingLengthOn(day: DayOfWeek): Duration =
+            timesOn(day).let { Duration.ofDays(1) - eatingLength(it.start, it.end) }
+
+        /** Hours and minutes of eating on a day with the usual times and no clock change. */
         val eatingLength: Duration get() = eatingLength(eatingStart, eatingEnd)
 
         val fastingLength: Duration get() = Duration.ofDays(1) - eatingLength
@@ -38,7 +55,10 @@ sealed interface FastingPlan {
          * under 8 h, taken from two diet recalls; it cannot show cause (Chen M et al.,
          * Diabetes Metab Syndr 2025, doi:10.1016/j.dsx.2025.103278).
          */
-        val shortEatingWindow: Boolean get() = eatingLength < Duration.ofHours(ShortEatingWindowHours)
+        val shortEatingWindow: Boolean
+            get() = DayOfWeek.entries.any {
+                fastingLengthOn(it) > Duration.ofHours(24 - ShortEatingWindowHours)
+            }
 
         companion object {
             const val MinFastingHours = 8L
@@ -51,9 +71,39 @@ sealed interface FastingPlan {
                     fasting <= Duration.ofHours(MaxFastingHours)
             }
 
-            /** The window, or null when the user's two times are outside the allowed range. */
-            fun of(eatingStart: LocalTime, eatingEnd: LocalTime): DailyWindow? =
-                if (isValid(eatingStart, eatingEnd)) DailyWindow(eatingStart, eatingEnd) else null
+            /**
+             * True when every day's window is [isValid], and from each day's closing to the next
+             * day's opening the windows neither overlap nor leave more than [MaxFastingHours].
+             * A shorter gap is allowed: it only comes from a later day opening earlier.
+             */
+            fun isValidWeek(
+                eatingStart: LocalTime,
+                eatingEnd: LocalTime,
+                days: Map<DayOfWeek, EatingTimes>,
+            ): Boolean {
+                val usual = EatingTimes(eatingStart, eatingEnd)
+                return DayOfWeek.entries.all { day ->
+                    val today = days[day] ?: usual
+                    val next = days[day.plus(1)] ?: usual
+                    val opens = LocalDate.EPOCH.atTime(today.start)
+                    val closes = opens + eatingLength(today.start, today.end)
+                    val gap = Duration.between(closes, LocalDate.EPOCH.plusDays(1).atTime(next.start))
+                    isValid(today.start, today.end) &&
+                        gap > Duration.ZERO && gap <= Duration.ofHours(MaxFastingHours)
+                }
+            }
+
+            /** The plan, or null when its times are outside the allowed range. */
+            fun of(
+                eatingStart: LocalTime,
+                eatingEnd: LocalTime,
+                days: Map<DayOfWeek, EatingTimes> = emptyMap(),
+            ): DailyWindow? =
+                if (isValid(eatingStart, eatingEnd) && isValidWeek(eatingStart, eatingEnd, days)) {
+                    DailyWindow(eatingStart, eatingEnd, days.toMap())
+                } else {
+                    null
+                }
 
             private fun eatingLength(start: LocalTime, end: LocalTime): Duration {
                 val length = Duration.between(start, end)
