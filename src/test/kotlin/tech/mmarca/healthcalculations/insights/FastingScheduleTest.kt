@@ -2,12 +2,14 @@ package tech.mmarca.healthcalculations.insights
 
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,5 +120,65 @@ class FastingScheduleTest {
         days.clear()
         assertEquals(setOf(DayOfWeek.MONDAY), plan.lowDays)
         assertEquals(FastingPhase.LOW_ENERGY_DAY, plan.stateAt(at("2026-06-08T15:00"), vienna).phase)
+    }
+
+    @Test
+    fun `a weekday with its own times is followed on that day only`() {
+        val saturday = FastingPlan.EatingTimes(LocalTime.of(12, 0), LocalTime.of(20, 0))
+        val plan = FastingPlan.DailyWindow(
+            LocalTime.of(10, 0),
+            LocalTime.of(18, 0),
+            mapOf(DayOfWeek.SATURDAY to saturday),
+        )
+        val zone = ZoneId.of("UTC")
+
+        // 2027-01-01 is a Friday.
+        val friday = plan.stateAt(Instant.parse("2027-01-01T20:00:00Z"), zone)
+        assertEquals(Instant.parse("2027-01-02T12:00:00Z"), friday.until)
+        val onSaturday = plan.stateAt(Instant.parse("2027-01-02T19:00:00Z"), zone)
+        assertEquals(FastingPhase.EATING, onSaturday.phase)
+        assertEquals(Instant.parse("2027-01-02T20:00:00Z"), onSaturday.until)
+    }
+
+    @Test
+    fun `a week whose windows overlap or leave too long a fast is refused`() {
+        val start = LocalTime.of(10, 0)
+        val end = LocalTime.of(18, 0)
+        fun week(from: Int, until: Int) = FastingPlan.DailyWindow.of(
+            start,
+            end,
+            mapOf(DayOfWeek.SATURDAY to FastingPlan.EatingTimes(LocalTime.of(from, 0), LocalTime.of(until, 0))),
+        )
+
+        assertNull(week(13, 21))
+        // Only the overlap from Saturday into Sunday is wrong here, every gap is short enough.
+        assertNull(
+            FastingPlan.DailyWindow.of(
+                start,
+                LocalTime.of(2, 0),
+                mapOf(
+                    DayOfWeek.SATURDAY to FastingPlan.EatingTimes(LocalTime.of(18, 0), LocalTime.of(4, 0)),
+                    DayOfWeek.SUNDAY to FastingPlan.EatingTimes(LocalTime.of(3, 0), LocalTime.of(19, 0)),
+                ),
+            ),
+        )
+        assertNotNull(week(12, 20))
+    }
+
+    @Test
+    fun `windows a clock change pushes into each other are one`() {
+        val plan = FastingPlan.DailyWindow(
+            LocalTime.of(10, 0),
+            LocalTime.of(2, 0),
+            mapOf(
+                DayOfWeek.SATURDAY to FastingPlan.EatingTimes(LocalTime.of(18, 30), LocalTime.of(2, 30)),
+                DayOfWeek.SUNDAY to FastingPlan.EatingTimes(LocalTime.of(3, 0), LocalTime.of(19, 0)),
+            ),
+        )
+        // 2026-03-29 in Vienna: Saturday's 02:30 is 03:30, after Sunday's 03:00.
+        val state = plan.stateAt(Instant.parse("2026-03-29T01:15:00Z"), ZoneId.of("Europe/Vienna"))
+
+        assertEquals(FastingPhase.EATING, state.phase)
+        assertEquals(Instant.parse("2026-03-29T17:00:00Z"), state.until)
     }
 }

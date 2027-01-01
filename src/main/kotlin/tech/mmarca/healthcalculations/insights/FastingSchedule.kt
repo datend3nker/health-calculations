@@ -29,15 +29,24 @@ fun FastingPlan.stateAt(now: Instant, zone: ZoneId): FastingState = when (this) 
 
 private fun FastingPlan.DailyWindow.windowStateAt(now: Instant, zone: ZoneId): FastingState {
     val today = LocalDate.ofInstant(now, zone)
-    val endsNextDay = eatingEnd <= eatingStart
-    val changes = (-2L..2L).flatMap { offset ->
+    val windows = mutableListOf<Pair<Instant, Instant>>()
+    for (offset in -2L..2L) {
         val date = today.plusDays(offset)
-        val endDate = if (endsNextDay) date.plusDays(1) else date
-        listOf(
-            date.atTime(eatingStart).atZone(zone).toInstant() to FastingPhase.EATING,
-            endDate.atTime(eatingEnd).atZone(zone).toInstant() to FastingPhase.FASTING,
-        )
-    }.sortedBy { it.first }
+        val (eatingStart, eatingEnd) = timesOn(date.dayOfWeek)
+        val endDate = if (eatingEnd <= eatingStart) date.plusDays(1) else date
+        val opens = date.atTime(eatingStart).atZone(zone).toInstant()
+        val closes = endDate.atTime(eatingEnd).atZone(zone).toInstant()
+        // A clock change can push two days' windows into each other; they are then one.
+        val last = windows.lastOrNull()
+        if (last != null && opens <= last.second) {
+            windows[windows.lastIndex] = last.first to maxOf(last.second, closes)
+        } else {
+            windows += opens to closes
+        }
+    }
+    val changes = windows.flatMap { (opens, closes) ->
+        listOf(opens to FastingPhase.EATING, closes to FastingPhase.FASTING)
+    }
     val (since, phase) = changes.last { it.first <= now }
     val (until, next) = changes.first { it.first > now }
     return FastingState(phase, since, until, next, Duration.between(now, until))
