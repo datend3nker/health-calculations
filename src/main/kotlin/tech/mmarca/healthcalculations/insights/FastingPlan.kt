@@ -5,6 +5,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Collections
+import java.util.Objects
 
 /**
  * A fasting plan: a daily eating window, or low-energy days in a week.
@@ -27,15 +28,25 @@ sealed interface FastingPlan {
      * [MinFastingHours] to [MaxFastingHours] hours, both app heuristics: less is not a fast, and
      * longer windows are left out on purpose. Between two different days' windows see [isValidWeek].
      */
-    data class DailyWindow(
+    class DailyWindow(
         val eatingStart: LocalTime,
         val eatingEnd: LocalTime,
-        val days: Map<DayOfWeek, EatingTimes> = emptyMap(),
+        days: Map<DayOfWeek, EatingTimes> = emptyMap(),
     ) : FastingPlan {
+        /** A copy the caller cannot change, so a plan stays as it was checked. */
+        val days: Map<DayOfWeek, EatingTimes> = Collections.unmodifiableMap(HashMap(days))
+
         init {
             require(isValid(eatingStart, eatingEnd)) { "fasting window out of range" }
-            require(isValidWeek(eatingStart, eatingEnd, days)) { "fasting week out of range" }
+            require(isValidWeek(eatingStart, eatingEnd, this.days)) { "fasting week out of range" }
         }
+
+        override fun equals(other: Any?): Boolean = other is DailyWindow &&
+            other.eatingStart == eatingStart && other.eatingEnd == eatingEnd && other.days == days
+
+        override fun hashCode(): Int = Objects.hash(eatingStart, eatingEnd, days)
+
+        override fun toString(): String = "DailyWindow($eatingStart, $eatingEnd, $days)"
 
         /** The window that opens on [day]. */
         fun timesOn(day: DayOfWeek): EatingTimes = days[day] ?: EatingTimes(eatingStart, eatingEnd)
@@ -100,7 +111,7 @@ sealed interface FastingPlan {
                 days: Map<DayOfWeek, EatingTimes> = emptyMap(),
             ): DailyWindow? =
                 if (isValid(eatingStart, eatingEnd) && isValidWeek(eatingStart, eatingEnd, days)) {
-                    DailyWindow(eatingStart, eatingEnd, days.toMap())
+                    DailyWindow(eatingStart, eatingEnd, days)
                 } else {
                     null
                 }
