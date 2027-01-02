@@ -2,6 +2,7 @@ package tech.mmarca.healthcalculations.model
 
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.roundToLong
 
 /**
  * Buckets for strain math. TRIMP and intensity coverage drop pairs more
@@ -51,3 +52,21 @@ fun heartRateSampleFromAggregateBucket(
     beatsPerMinute = avgBpm,
     source = "",
 )
+
+/**
+ * Raw [samples] from [from] on as the insight reads hand them over: the mean of each
+ * [HeartRateInsightBucketDuration] counted from [from], at the bucket's start. A side that holds
+ * the raw samples scores a day from these, so it gets the number a side reading buckets gets.
+ */
+fun insightHeartRate(samples: List<HeartRateSample>, from: Instant): List<HeartRateSample> {
+    val width = HeartRateInsightBucketDuration.toMillis()
+    return samples.filter { it.time >= from }
+        .groupBy { Duration.between(from, it.time).toMillis() / width }
+        .toSortedMap()
+        .map { (bucket, inBucket) ->
+            heartRateSampleFromAggregateBucket(
+                startTime = from.plusMillis(bucket * width),
+                avgBpm = inBucket.map { it.beatsPerMinute }.average().roundToLong(),
+            )
+        }
+}
