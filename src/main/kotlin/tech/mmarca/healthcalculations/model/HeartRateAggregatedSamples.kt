@@ -61,7 +61,7 @@ fun heartRateSampleFromAggregateBucket(
 fun insightHeartRate(samples: List<HeartRateSample>, from: Instant): List<HeartRateSample> {
     val width = HeartRateInsightBucketDuration.toMillis()
     return samples.filter { it.time >= from }
-        .groupBy { (it.time.toEpochMilli() - from.toEpochMilli()) / width }
+        .groupBy { Duration.between(from, it.time).toMillis() / width }
         .toSortedMap()
         .map { (bucket, inBucket) ->
             heartRateSampleFromAggregateBucket(
