@@ -2,6 +2,7 @@ package tech.mmarca.healthcalculations.model
 
 import java.time.Duration
 import java.time.Instant
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +51,13 @@ class HeartRateAggregatedSamplesTest {
 
         assertTrue(sample.time == start)
         assertTrue(sample.beatsPerMinute == 72L)
+    }
+
+    @Test
+    fun `raw samples become five minute means at the bucket starts`() {
+        val from = java.time.Instant.parse("2027-01-02T00:00:00Z")
+        fun at(seconds: Long, bpm: Long) = HeartRateSample(from.plusSeconds(seconds), bpm, source = "x")
+        val buckets = insightHeartRate(listOf(at(-1, 200), at(10, 60), at(299, 71), at(900, 90)), from)
+        assertEquals(listOf(from to 66L, from.plusSeconds(900) to 90L), buckets.map { it.time to it.beatsPerMinute })
     }
 }
